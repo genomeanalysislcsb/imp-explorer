@@ -2,6 +2,14 @@
 
 ## unreleased
 
+- **Subgroups: several group columns in one cohort run** (`--group-col group,subgroup_pd,...`): one analysis per
+  column on the samples with a value in it (samples without a value are not part of that column's analysis; also
+  with one column), results in `cohort/<column>/`, `--group-order` / `--reference` per column
+  (`column:value; ...`); release tables with `group_col` and the settings per column in the manifest
+  (`cohort_designs`); a group-column selector on the Cohort page. Covers sample subsets and several designs per
+  release (COVALUX feedback, P3 / P4) without workaround columns.
+- `environment.yml`: sourmash (optional, `imp-explorer qc --sourmash`); pyproject extra `qc`.
+
 - **Provenance**: the release manifest (`provenance`) and `cohort.settings.json` record which code made them: version,
   git commit of the imp-explorer checkout (`-dirty` with local changes), Python and package versions, command line,
   host, time (before: only the version, 0.5.0). New command `imp-explorer doctor`: the same, plus the optional packages

@@ -49,6 +49,24 @@ group split by block shows how large block differences are without disease.
 PERMANOVA permutes within blocks, and is also run as group after block and as block after group (partial R²). In the
 adjusted models the block is an ordinary term (`group+site`).
 
+### Subgroups: several group columns
+
+A subgroup comparison is another group column in the metadata: e.g. `subgroup_pd` = `early` / `late` for the PD
+samples and empty for all others. Samples **without a value** in the group column are not part of that analysis
+(the run says how many). Several group columns are analysed in one run, each on its own samples:
+
+```bash
+imp-explorer cohort --data release --metadata subgroups.tsv --group-col group,subgroup_pd,subgroup_ra \
+    --group-order "group:control,case_a,case_b; subgroup_pd:early,late" --reference "subgroup_ra:low"
+```
+
+- Results per column in `cohort/<column>/` (tables, report, settings); with one column as before in `cohort/`.
+- `--group-order` and `--reference` per column as `column:value; column2:value2`; a plain value applies to the
+  first column. Block, models and all other settings are the same for every column (models that name `group`
+  should name the column instead, or be left at the default `<column>(+block)`).
+- The release tables hold all columns (column `group_col`), the manifest the settings of each (`cohort_designs`);
+  the Cohort page of the app has a selector for the group column.
+
 ## Settings file
 
 `--config FILE` reads the settings of a study from a file; options on the command line override it. Two formats are

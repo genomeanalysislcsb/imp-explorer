@@ -1663,3 +1663,35 @@ def test_cohort_missing_package_checked_first():
     from impexplorer.cohort import missing_packages
     import argparse
     assert isinstance(missing_packages(argparse.Namespace(no_report=True)), list)
+
+
+def test_cohort_several_group_columns(tmp_path):
+    """cohort --group-col group,subgroup: one analysis per column in <out>/<column>/, samples without a value in a
+    column left out of its analysis, release tables with group_col, settings per column in the manifest"""
+    from impexplorer import cohort
+    root = make_fixture.main(str(tmp_path), n=30)
+    out = tmp_path / "release"
+    export.main(["--imp-root", root, "--metadata", str(tmp_path / "metadata.tsv"), "--out", str(out),
+                 "--threads", "2"])
+    meta = pd.read_csv(tmp_path / "metadata.tsv", sep="\t", dtype=str)
+    idc = meta.columns[0]
+    sub = pd.DataFrame({"sample_id": meta[idc],
+                        "subgroup": ["early" if i % 2 else "late" if i % 3 else "" for i in range(len(meta))]})
+    sub.to_csv(tmp_path / "subgroups.tsv", sep="\t", index=False)
+    n_sub = int((sub["subgroup"] != "").sum())
+    rc = cohort.main(["--data", str(out), "--metadata", str(tmp_path / "subgroups.tsv"),
+                      "--group-col", "group,subgroup", "--group-order", "group:control,case_a,case_b; subgroup:late,early",
+                      "--permutations", "9", "--nmds", "", "--layers", "kraken.genus.mg", "--no-report"])
+    assert rc == 0
+    c = out / "cohort"
+    assert (c / "group" / "stats" / "cohort.feature_tests.tsv").exists()
+    assert (c / "subgroup" / "stats" / "cohort.feature_tests.tsv").exists()
+    man = read_manifest(str(out))
+    assert set(man["cohort_designs"]) == {"group", "subgroup"} and man["cohort"]["group_col"] == "group"
+    st = man["cohort_designs"]["subgroup"]
+    assert st["groups"] == ["late", "early"] and st["reference"] == "late"
+    assert st["kept"] <= n_sub and st["not_in_groups"] == len(sub) - n_sub - (st["samples"] - len(sub))
+    ft = read_table(str(out), "cohort_tests")
+    assert set(ft["group_col"]) == {"group", "subgroup"}
+    assert any("early" in x for x in ft[ft["group_col"] == "subgroup"]["comparison"])
+    assert not any("NA" in x.split(" vs ") for x in ft[ft["group_col"] == "subgroup"]["comparison"])

@@ -67,6 +67,11 @@ class Data:
                     "SELECT * FROM %s" % t for t in have)))
                 self.tables[view] = "(view)"
         self._con = con
+        # several group columns in the cohort results ('imp-explorer cohort --group-col group,subgroup_x'): the
+        # cohort_* views show one of them (Cohort page: selector)
+        self.cohort_design = None
+        if self.designs():
+            self.set_design(self.designs()[0])
         self.samples = self.q("SELECT * FROM samples") if "samples" in self.tables else pd.DataFrame(
             columns=["sample_id"])
         self.samples["sample_id"] = self.samples["sample_id"].astype(str)
@@ -82,6 +87,26 @@ class Data:
         if "sample_qc" in self.tables:
             for r in self.q("SELECT sample_id, layer, status, reasons FROM sample_qc").itertuples(index=False):
                 self.sample_qc.setdefault(str(r.layer), {})[str(r.sample_id)] = (str(r.status), r.reasons or "")
+
+    def designs(self):
+        """group columns of the cohort results (several with 'cohort --group-col a,b'); [] for one"""
+        return list(self.manifest.get("cohort_designs") or {})
+
+    def set_design(self, col):
+        """cohort_* views and manifest['cohort'] of one group column"""
+        if col not in self.designs():
+            return
+        lit = "'%s'" % str(col).replace("'", "''")
+        for name in COHORT_TABLES:
+            p = self.tables.get(name)
+            if not p or p == "(view)":
+                continue
+            cols = self._con.execute("SELECT * FROM %s LIMIT 0" % self._reader(p)).df().columns
+            if "group_col" in cols:
+                self._con.execute("CREATE OR REPLACE VIEW %s AS SELECT * FROM %s WHERE group_col = %s"
+                                  % (name, self._reader(p), lit))
+        self.manifest["cohort"] = self.manifest["cohort_designs"][col]
+        self.cohort_design = col
 
     @staticmethod
     def _reader(p):

@@ -154,6 +154,12 @@ class Cohort:
         drop = {"FAIL": ("FAIL",), "WARN": ("FAIL", "WARN"), "none": ()}[a.qc_drop]
         self.kept = [x for x in self.samples.index if self.qc_flags.loc[x, "level"] not in drop]
         self.excluded = [x for x in self.samples.index if x not in self.kept]
+        # samples without a value in the group column are not part of this comparison (a subgroup column, e.g.
+        # subgroup_pd = early / late / empty): left out of every analysis of this run
+        self.no_group = [x for x in self.kept if gc and self._s(self.samples.at[x, gc]) == "NA"]
+        if self.no_group:
+            self.kept = [x for x in self.kept if x not in set(self.no_group)]
+            self.note("%d samples without a value in %s: not part of this analysis" % (len(self.no_group), gc))
         self.layers = OrderedDict()
 
     # ------------------------------------------------------------------ metadata

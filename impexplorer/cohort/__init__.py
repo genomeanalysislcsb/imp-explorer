@@ -70,6 +70,7 @@ def settings_dict(C, A, a):
             "contig_min_share": a.contig_min_share,
             "contaminants": getattr(C, "contaminants_removed", {}),
             "samples": len(C.samples), "kept": len(C.kept), "excluded": C.excluded,
+            "not_in_groups": len(getattr(C, "no_group", [])),
             "config": os.path.abspath(a.config) if a.config else "", "from_config": a.from_config,
             "provenance": provenance(), "notes": C.log}
 
@@ -79,6 +80,21 @@ def missing_packages(a):
     import importlib.util
     need = ["scipy"] + ([] if a.no_report else ["matplotlib"])
     return [p for p in need if importlib.util.find_spec(p) is None]
+
+
+def per_column(spec, col, first):
+    """a per-group-column setting: 'col:value; col2:value2' (one per column) or a plain value (the first column)"""
+    spec = (spec or "").strip()
+    if not spec:
+        return spec
+    if ":" not in spec:
+        return spec if col == first else ""
+    for part in spec.split(";"):
+        if ":" in part:
+            c, v = part.split(":", 1)
+            if c.strip() == col:
+                return v.strip()
+    return ""
 
 
 def main(argv=None):
@@ -92,6 +108,62 @@ def main(argv=None):
                          ")%s; nothing was run\n" % (", ".join(miss), " or use --no-report" if miss == ["matplotlib"]
                                                        else ""))
         return 2
+    cols = [c.strip() for c in (a.group_col or "").split(",") if c.strip()] or [a.group_col or ""]
+    if len(cols) == 1:
+        a.group_col = cols[0]
+        a.group_order = per_column(a.group_order, cols[0], cols[0])
+        a.reference = per_column(a.reference, cols[0], cols[0])
+        res, st = run_design(a)
+        if not a.no_release_tables:
+            write_release(a.data, [(cols[0], res, st)])
+        return 0
+    # several group columns (e.g. group, subgroup_pd): one analysis per column, each on the samples with a value in
+    # it, results in <out>/<column>/; the release tables hold all of them (column group_col), the app selects one
+    import copy
+    base, done = a.out, []
+    for col in cols:
+        b = copy.copy(a)
+        b.group_col = col
+        b.group_order = per_column(a.group_order, col, cols[0])
+        b.reference = per_column(a.reference, col, cols[0])
+        b.out = os.path.join(base, col)
+        os.makedirs(b.out, exist_ok=True)
+        sys.stderr.write("[cohort] ===== group column %s -> %s\n" % (col, b.out))
+        res, st = run_design(b)
+        done.append((col, res, st))
+    if not a.no_release_tables:
+        write_release(a.data, done)
+    return 0
+
+
+def write_release(release, designs):
+    """cohort results -> release tables read by the app; with several group columns, one row set per column
+    (column group_col) and the settings of every column in the manifest (cohort_designs)"""
+    for name, tab in RELEASE_TABLES.items():
+        parts = []
+        for col, res, _ in designs:
+            df = res.get(name)
+            if isinstance(df, pd.DataFrame) and len(df):
+                d = df.copy()
+                for c in d.columns:
+                    if d[c].dtype == object:
+                        d[c] = d[c].astype(str)
+                d["group_col"] = col
+                parts.append(d)
+        if parts:
+            write_table(pd.concat(parts, ignore_index=True), release, tab)
+    m = read_manifest(release)
+    m["cohort"] = designs[0][2]
+    if len(designs) > 1:
+        m["cohort_designs"] = {col: st for col, _, st in designs}
+    else:
+        m.pop("cohort_designs", None)
+    with open(os.path.join(release, "manifest.json"), "w") as fh:
+        json.dump(m, fh, indent=2, default=str)
+
+
+def run_design(a):
+    """one cohort analysis (one group column) -> (results, settings); tables and report in a.out"""
     t0 = time.time()
     if a.term_names:
         load_term_names(a.term_names)
@@ -168,24 +240,13 @@ def main(argv=None):
     st = settings_dict(C, A, a)
     with open(os.path.join(a.out, "cohort.settings.json"), "w") as fh:
         json.dump(st, fh, indent=2, default=str)
-    if not a.no_release_tables:
-        for name, tab in RELEASE_TABLES.items():
-            df = res.get(name)
-            if isinstance(df, pd.DataFrame) and len(df):
-                d = df.copy()
-                for c in d.columns:
-                    if d[c].dtype == object:
-                        d[c] = d[c].astype(str)
-                write_table(d, a.data, tab)
-        m = read_manifest(a.data)
-        m["cohort"] = st
-        with open(os.path.join(a.data, "manifest.json"), "w") as fh:
-            json.dump(m, fh, indent=2, default=str)
     if not a.no_report:
         from .report import write_report
         write_report(C, A, res, st, a.out)
     C.note("done in %.0f s -> %s" % (time.time() - t0, a.out))
-    return 0
+    return res, st
+
+
 
 
 if __name__ == "__main__":

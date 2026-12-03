@@ -389,14 +389,30 @@ def tab_qc(data):
 
 
 def layout(data):
+    designs = data.designs()
+    if len(designs) > 1:      # several group columns: selector, the page body follows it
+        return html.Div([
+            html.Div([html.Label("Group column (cohort results): "),
+                      dcc.Dropdown(id="co-design", options=[{"label": d, "value": d} for d in designs],
+                                   value=data.cohort_design or designs[0], clearable=False,
+                                   style={"width": "320px", "display": "inline-block", "verticalAlign": "middle"})],
+                     style={"marginBottom": "8px"}),
+            html.Div(id="co-body", children=body(data))])
+    return body(data)
+
+
+def body(data):
     st, sr = data.manifest.get("cohort", {}), srna(data)
     parts = []
     if st:
-        parts.append("IMP3 layers from imp-explorer cohort (%s): %d of %d samples, groups %s (reference %s)%s, "
-                     "%d models; full report: cohort/cohort.report.html of the release." % (
+        sub = ("cohort/%s/" % st.get("group_col")) if data.designs() else "cohort/"
+        parts.append("IMP3 layers from imp-explorer cohort (%s): %d of %d samples, %s %s (reference %s)%s%s, "
+                     "%d models; full report: %scohort.report.html of the release." % (
                          st.get("created", "?")[:10], st.get("kept", 0), st.get("samples", 0),
-                         ", ".join(st.get("groups", [])), st.get("reference", "–"),
-                         ", block %s" % st["block"] if st.get("block") else "", len(st.get("models", []))))
+                         st.get("group_col") or "groups", ", ".join(st.get("groups", [])), st.get("reference", "–"),
+                         ", block %s" % st["block"] if st.get("block") else "",
+                         "; %d samples without a value left out" % st["not_in_groups"] if st.get("not_in_groups")
+                         else "", len(st.get("models", [])), sub))
     if sr:
         parts.append("sRNA layers (%s) from the sRNA-IMP cohort analysis, as in its report (%d samples, %d in this "
                      "release, %d models)." % (", ".join(sr.get("fractions", {}).values()), sr.get("samples", 0),
@@ -417,6 +433,14 @@ def layout(data):
 
 def register(app, data):
     q = settings(data).get("sig_q", 0.1)
+
+    if len(data.designs()) > 1:
+        @app.callback(Output("co-body", "children"), Input("co-design", "value"), prevent_initial_call=True)
+        def _design(col):
+            if not col:
+                raise PreventUpdate
+            data.set_design(col)
+            return body(data)
 
     # ---------------- group comparisons
     @app.callback(Output("co-t-volcano", "figure"), Output("co-t-table", "children"),
