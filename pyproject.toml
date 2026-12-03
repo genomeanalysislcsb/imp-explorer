@@ -19,3 +19,6 @@ imp-explorer = "impexplorer.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["impexplorer*"]
+
+[tool.setuptools.package-data]
+impexplorer = ["data/*.tsv", "app/assets/*"]

@@ -24,7 +24,7 @@ CONFIG_KEYS = ("metadata", "dictionary", "id_col", "group_col", "group_order", "
                "model_notes", "permutations", "sig_q", "outlier_z", "qc_drop", "term_names", "name", "layers",
                "prevalence", "min_mg_pairs", "min_mt_pairs", "max_host_fraction", "max_rrna_fraction",
                "min_mapped_fraction", "nmds", "nmds_starts", "paper_model", "paper_transform",
-               "paper_qc", "concordance", "contig_min_share", "fraction_pairs", "fraction_min_r")
+               "paper_qc", "concordance", "contig_min_share", "fraction_pairs", "fraction_min_r", "contaminants")
 IGNORED = {"dir", "min_mirna_reads"}       # sRNA-specific COHORT_* keys without meaning here
 
 DEFAULT_LAYERS = ("kraken.genus.mg,kraken.genus.mt,kraken.species.mg,kraken.species.mt,"
@@ -133,6 +133,9 @@ concordance:
 # contig taxonomy (MMseqs2): a genus / species counts in a sample only from this share of the sample's reads on;
 #   cuts the long tail of rare genera assigned to single short contigs (0 = keep all)
 contig_min_share: 1e-5
+# contaminant genera found by 'imp-explorer qc' (table qc_contaminant_rules), removed from the Kraken2 genus and
+#   species layers of their omic before the analysis: auto (when the table exists) | off
+contaminants: auto
 # intracellular vs extracellular per feature (paired Wilcoxon, rank-biserial effect, BH-FDR): pairs of layers with
 #   the same features, 'a,b; c,d' or auto (mg / mg_ext, proteins intra / extra, sRNA int / ext, ...)
 fraction_pairs:
@@ -202,6 +205,9 @@ def parser():
     ap.add_argument("--contig-min-share", type=float, default=None, help="contig taxonomy layers (contig.*): a taxon "
                     "counts in a sample only from this share of the sample's reads on (rare genera of single short "
                     "contigs)  [1e-5; 0 = all]")
+    ap.add_argument("--contaminants", default=None, choices=("auto", "off"), help="remove the contaminant genera "
+                    "of 'imp-explorer qc' (qc_contaminant_rules) from the Kraken2 genus / species layers of their omic "
+                    "[auto: when the table exists]")
     ap.add_argument("--fraction-pairs", default=None, help="intracellular vs extracellular per feature: 'auto' or "
                     "pairs of layers, 'kraken.genus.mg,kraken.genus.mg_ext; prot.genus.intra,prot.genus.extra' (paired "
                     "Wilcoxon on CLR, rank-biserial effect, BH-FDR)  [off]")
@@ -224,7 +230,7 @@ DEFAULTS = {"metadata": "", "dictionary": "", "id_col": "", "group_col": "group"
             "min_mapped_fraction": 0.5, "nmds": "kraken.genus.mg,kegg_pathway.mg", "nmds_starts": 5,
             "paper_model": "", "paper_transform": "tss", "paper_qc": "FAIL",
             "concordance": "", "contig_min_share": 1e-5, "fraction_pairs": "",
-            "fraction_min_r": 0.5}
+            "fraction_min_r": 0.5, "contaminants": "auto"}
 TYPES = {"permutations": int, "nmds_starts": int, "sig_q": float, "outlier_z": float, "prevalence": float, "ratio_min_n": int, "min_mg_pairs": float,
          "min_mt_pairs": float, "contig_min_share": float, "fraction_min_r": float, "max_host_fraction": float,
          "max_rrna_fraction": float, "min_mapped_fraction": float}

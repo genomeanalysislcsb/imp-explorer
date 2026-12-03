@@ -67,6 +67,7 @@ def settings_dict(C, A, a):
             if a.paper_model else {},
             "concordance": a.concordance, "fraction_pairs": a.fraction_pairs, "fraction_min_r": a.fraction_min_r,
             "contig_min_share": a.contig_min_share,
+            "contaminants": getattr(C, "contaminants_removed", {}),
             "samples": len(C.samples), "kept": len(C.kept), "excluded": C.excluded,
             "config": os.path.abspath(a.config) if a.config else "", "from_config": a.from_config, "notes": C.log}
 

@@ -285,6 +285,13 @@ The app shows them on the Intra vs extra page.
 of rare taxa assigned to single short contigs. `--contig-min-share` (default 1e-5) keeps a taxon in a sample only from
 that share of the sample's reads on; the log reports how many taxa each layer keeps. 0 keeps all.
 
+### Contaminant genera
+
+After `imp-explorer qc` (study checks), the contaminant genera of each omic (table `qc_contaminant_rules`) are
+removed from the Kraken2 genus and species layers of that omic before any analysis, so every step uses one list. The
+log names them; `--contaminants off` keeps them (e.g. for the sensitivity analysis). See
+[Sample QC](sample-qc.md#contaminants-without-blanks).
+
 ## Output
 
 ```text

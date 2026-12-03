@@ -390,6 +390,8 @@ class Cohort:
                     if src == "motus" and parts[1] == "species" and d.empty:
                         d = self._old_motus(tax, parts[2])
                     M = d.pivot_table(index="sample_id", columns="taxon", values="reads", aggfunc="sum", fill_value=0)
+                    if parts[0] == "kraken" and parts[1] in ("genus", "species"):
+                        M = self._drop_contaminants(key, M, parts[1], parts[2])
                     ms = float(getattr(self.a, "contig_min_share", 0) or 0)
                     if parts[0] == "contig" and ms > 0 and len(M):
                         n0 = M.shape[1]
@@ -571,6 +573,26 @@ class Cohort:
         f = f[f["assay"].astype(str) == assay] if len(f) else f
         L.names = dict(zip(f["feature_id"].astype(str), f["name"].astype(str))) if len(f) and "name" in f else {}
         self.layers[key] = L
+
+    def _drop_contaminants(self, key, M, rank, omic):
+        """contaminant genera of 'imp-explorer qc' out of a Kraken2 genus / species layer (and its species)"""
+        if str(getattr(self.a, "contaminants", "auto") or "auto") == "off" or not len(M):
+            return M
+        if not hasattr(self, "_contaminants"):
+            from ..qcchecks import contaminant_taxa
+            self._contaminants = contaminant_taxa(self.release)
+            self.contaminants_removed = {}
+        bad = self._contaminants.get(omic, set())
+        if not bad:
+            return M
+        gen = [str(c) if rank == "genus" else str(c).split(" ")[0] for c in M.columns]
+        drop = [c for c, g in zip(M.columns, gen) if g in bad]
+        if drop:
+            M = M.drop(columns=drop)
+            self.contaminants_removed[key] = sorted(map(str, drop))
+            self.note("%s: %d contaminant taxa of 'imp-explorer qc' removed (%s)"
+                      % (key, len(drop), ", ".join(sorted({g for g in gen if g in bad}))[:200]))
+        return M
 
     def _old_motus(self, tax, omic):
         """mOTUs of releases exported before imp-explorer 0.1.1: every row has rank 'motu' and the full lineage as

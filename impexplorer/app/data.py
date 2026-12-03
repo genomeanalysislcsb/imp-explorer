@@ -22,7 +22,8 @@ MODULE_TABLES = ("modules", "module_info")                                      
 NETWORK_TABLES = ("met_topology", "met_hubs", "met_mag_coverage", "met_pan_summary", "met_community_reactions",
                   "met_reactions", "met_keystones", "met_stats",
                   "met_taxon_activity")                                                       # 'imp-explorer networks'
-QC_TABLES = ("sample_qc",)                                                            # 'imp-explorer qc'
+QC_TABLES = ("sample_qc", "qc_identity", "qc_contaminant_rules", "qc_contaminant_load", "qc_balance",
+             "qc_confounding")                                                            # 'imp-explorer qc'
 # views over the cohort results of IMP3 and of sRNA-IMP (same columns where they mean the same)
 UNION_VIEWS = {"all_tests": ("cohort_tests", "srna_tests"), "all_models": ("cohort_models", "srna_models"),
                "all_models_overview": ("cohort_models_overview", "srna_models_overview"),

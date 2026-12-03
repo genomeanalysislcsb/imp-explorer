@@ -1406,3 +1406,104 @@ def test_ratio_missing_without_gene_copies():
     w = t[t["kind"] != "kruskal"].set_index("feature")
     assert set(w.index) == {"a", "b", "c"}                     # d: 5 samples with a ratio in A < 10
     assert w.loc["c", "n_a"] == 12 and w.loc["a", "n_a"] == 20
+
+
+def make_qc_release(out, seed=7):
+    """synthetic release for the study checks: 20 participants x 2 visits, groups A / B, one mt library of P03
+    swapped with P07 (mix-up), Delftia in the mt only (reagent RNA), Ralstonia and Faecalitalea depending on the mg
+    flowcell, the mt plate confounded with the group, human reads in every profile, one mt library too shallow"""
+    import numpy as np
+    from impexplorer.release import write_table
+    rng = np.random.default_rng(seed)
+    os.makedirs(out, exist_ok=True)
+    genera = ["Gen%02d" % i for i in range(60)]
+    species = ["%s sp%d" % (g, j) for g in genera for j in range(5)]
+    persons = ["P%02d" % i for i in range(20)]
+    base = {}
+    for p in persons:
+        pick = rng.choice(len(species), 80, replace=False)
+        base[p] = dict(zip([species[i] for i in pick], rng.lognormal(0, 1.5, 80)))
+    rows, samples, qc = [], [], []
+    for p in persons:
+        grp = "A" if int(p[1:]) < 10 else "B"
+        for v in (1, 2):
+            sid = "%s_V%d" % (p, v)
+            fc = rng.choice(["FC1", "FC2"])
+            samples.append({"sample_id": sid, "imp_dir": "/x/" + sid, "has_mg": True, "has_mt": True,
+                            "group": grp, "subject": p, "mg_flowcell": fc, "mt_plate": "plate_" + grp})
+            for omic in ("mg", "mt"):
+                src = "P07" if (sid == "P03_V1" and omic == "mt") else p
+                prof = {s: a * rng.lognormal(0, 0.3) for s, a in base[src].items() if rng.random() > 0.1}
+                tot = sum(prof.values())
+                reads = {s: a / tot * 1e6 for s, a in prof.items()}
+                if omic == "mt":
+                    reads["Delftia acidovorans"] = 3e3
+                if omic == "mg" and fc == "FC2":
+                    reads["Ralstonia pickettii"] = 2e3
+                    reads["Faecalitalea cylindroides"] = 4e3
+                reads["Homo sapiens"] = 5e4
+                for s, r in reads.items():
+                    rows.append((sid, omic, "species", s, r))
+                gsum = {}
+                for s, r in reads.items():
+                    gsum[s.split(" ")[0]] = gsum.get(s.split(" ")[0], 0) + r
+                for g, r in gsum.items():
+                    rows.append((sid, omic, "genus", g, r))
+                pairs = 1e6 if (sid == "P11_V2" and omic == "mt") else 2e7
+                qc.append({"sample_id": sid, "omic": omic, "metric": "trimmed:pairs", "value": pairs})
+    t = pd.DataFrame(rows, columns=["sample_id", "omic", "rank", "taxon", "reads"])
+    t["source"] = "kraken2_bracken"
+    t["taxid"] = 0
+    t["rel_abundance"] = t["reads"] / t.groupby(["sample_id", "omic", "rank"])["reads"].transform("sum")
+    write_table(t[["sample_id", "omic", "source", "rank", "taxon", "taxid", "reads", "rel_abundance"]], out,
+                "taxonomy", "tsv")
+    write_table(pd.DataFrame(samples), out, "samples", "tsv")
+    write_table(pd.DataFrame(qc), out, "qc", "tsv")
+    return out
+
+
+def test_qc_checks(tmp_path):
+    """imp-explorer qc study checks: MG-MT identity, contaminants, balance, confounding; flags in sample_qc"""
+    from impexplorer import qcchecks, sampleqc
+    out = make_qc_release(str(tmp_path / "rel"))
+    assert sampleqc.main(["--data", out, "--participant", "subject", "--batch", "mg=mg_flowcell,mt=mt_plate",
+                          "--format", "tsv"]) == 0
+    idt = read_table(out, "qc_identity").set_index("sample_id")
+    assert len(idt) == 40
+    assert idt.loc["P03_V1", "category"] == "strong_check"
+    assert idt.loc["P03_V1", "other_participant"] == "P07"
+    assert idt.loc["P11_V2", "category"] == "not_assessable"
+    ok = idt["category"].isin(["own_sample", "own_participant"])
+    assert ok.sum() == 38
+    assert not idt["own_best"].astype(str).str.contains("Homo").any()
+    rules = read_table(out, "qc_contaminant_rules")
+    st = rules.set_index(["omic", "genus"])["status"]
+    assert st[("mt", "Delftia")] == "contaminant"
+    assert rules.set_index(["omic", "genus"]).loc[("mt", "Delftia"), "rna_no_dna"]
+    assert st[("mg", "Ralstonia")] == "contaminant"           # kit list + batch
+    assert st[("mg", "Faecalitalea")] == "suspect"            # batch only
+    assert "Homo" not in set(rules["genus"])
+    assert not (st.drop([("mt", "Delftia"), ("mg", "Ralstonia"), ("mg", "Faecalitalea")], errors="ignore")
+                == "contaminant").any()
+    load = read_table(out, "qc_contaminant_load")
+    assert set(load["omic"]) == {"mg", "mt"}
+    assert (load[load["omic"] == "mt"]["share"] > 0).all()
+    conf = read_table(out, "qc_confounding").set_index("batch")
+    assert bool(conf.loc["mt_plate", "flag"]) and conf.loc["mt_plate", "cramers_v"] > 0.99
+    assert not bool(conf.loc["mg_flowcell", "flag"])
+    bal = read_table(out, "qc_balance")
+    assert set(bal["unit"]) == {"participant"} and "mt_identity_margin" in set(bal["metric"])
+    q = read_table(out, "sample_qc").set_index(["sample_id", "layer"])
+    assert q.loc[("P03_V1", "mt"), "status"] == "FAIL" and "identity" in q.loc[("P03_V1", "mt"), "source"]
+    assert q.loc[("P03_V1", "mg"), "status"] == "PASS"
+    assert (q.xs("mt", level="layer")["status"] == "FAIL").sum() == 1
+    assert qcchecks.contaminant_taxa(out) == {"mg": {"Ralstonia"}, "mt": {"Delftia"}}
+    man = read_manifest(out)["sample_qc"]["checks"]
+    assert man["identity"]["strong_check"] == 1 and man["contaminants"]["mt"] == ["Delftia"]
+    # without participant ids: visits are other persons, the swapped library is still caught
+    i2 = qcchecks.identity(qcchecks.profiles(out, "species")["mg"], qcchecks.profiles(out, "species")["mt"])
+    assert i2.set_index("sample_id").loc["P03_V1", "category"] in ("check", "strong_check")
+    # --no-checks: only the old rules
+    assert sampleqc.main(["--data", out, "--no-checks", "--format", "tsv"]) == 0
+    q = read_table(out, "sample_qc").set_index(["sample_id", "layer"])
+    assert q.loc[("P03_V1", "mt"), "status"] == "PASS"

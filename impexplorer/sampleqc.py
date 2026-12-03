@@ -7,6 +7,7 @@ the sRNA-IMP fractions (e.g. srna_int, srna_ext), the protein fractions
 
   auto     rules on the release itself: no data in a layer -> missing; mg / mt read pairs after trimming below
            --min-mg-pairs / --min-mt-pairs -> FAIL; outliers flagged by 'imp-explorer cohort' (cohort_qc) -> WARN
+  identity the MG-MT identity check (qcchecks): mt of another person likely -> WARN (check), FAIL (strong check)
   srna     the QC verdict of sRNA-IMP per library (PASS / WARN / FAIL, with its rules)
   manual   --flags FILE: sample_id, layer, status, reason (TSV/CSV). layer '*' = every layer of that sample, sample_id
            '*' = every sample in that layer (e.g. '*  mt_ext_remap  FAIL  not usable'); a manual
@@ -16,7 +17,13 @@ the sRNA-IMP fractions (e.g. srna_int, srna_ext), the protein fractions
 All samples stay in the release. The app marks the flagged samples and has a switch to leave them out (all samples /
 without FAIL / PASS only), per layer.
 
+Study checks (qcchecks, on by default; --no-checks skips them): MG-MT identity (qc_identity), contaminant genera
+found from the data (qc_contaminant_rules, qc_contaminant_load), QC metrics compared between groups (qc_balance) and
+group against batch (qc_confounding). Rules: impexplorer/qcchecks.py and docs/sample-qc.md.
+
   imp-explorer qc --data release_v0.4 [--flags paper_exclusions.tsv] [--list-layers]
+  imp-explorer qc --data release_v0.4 --group cohort --participant subject --batch mt=mt_plate,mg=mg_flowcell \
+      --habitat gut
 """
 import argparse
 import json
@@ -115,7 +122,7 @@ def _manual(cells, sid, layer, r):
     c[2] = ["manual"] + [x for x in c[2] if x != "manual"]
 
 
-def build(release, flags=None, min_mg_pairs=1e6, min_mt_pairs=1e6):
+def build(release, flags=None, min_mg_pairs=1e6, min_mt_pairs=1e6, identity=None):
     """DataFrame sample_qc (sample_id, layer, status, reasons, source) and a list of notes"""
     notes = []
     smp = read_table(release, "samples")
@@ -157,6 +164,13 @@ def build(release, flags=None, min_mg_pairs=1e6, min_mt_pairs=1e6):
                 for o in ("mg", "mt"):
                     if part.startswith("outlier %s_" % o) and o in have and str(r["sample_id"]) in have[o]:
                         put(str(r["sample_id"]), o, "WARN", part, "auto")
+    # MG-MT identity check (qcchecks.identity): the mt library may belong to another person
+    if identity is not None and len(identity) and "mt" in have:
+        for _, r in identity.iterrows():
+            sid = str(r["sample_id"])
+            if sid in have["mt"] and r["category"] in ("check", "strong_check"):
+                put(sid, "mt", "FAIL" if r["category"] == "strong_check" else "WARN",
+                    "MG-MT identity %s: %s" % (r["category"].replace("_", " "), r["reason"]), "identity")
     # sRNA-IMP verdicts
     if _have(release, "srna_samples"):
         s = read_table(release, "srna_samples")
@@ -198,6 +212,76 @@ def summary(t):
     return s.reindex(columns=list(LEVELS), fill_value=0).reset_index()
 
 
+def _pairs(text, what):
+    """'mt=plate,mg=flowcell' -> {"mt": "plate", "mg": "flowcell"}"""
+    out = {}
+    for part in [x.strip() for x in (text or "").split(",") if x.strip()]:
+        if "=" not in part:
+            sys.exit("qc: %s expects layer=column pairs, got %r" % (what, part))
+        k, v = part.split("=", 1)
+        out[k.strip()] = v.strip()
+    return out
+
+
+def run_checks(a):
+    """identity, contaminants, balance, confounding -> (identity table or None, settings for the manifest)"""
+    from . import qcchecks as C
+    smp = read_table(a.data, "samples")
+    meta = smp.set_index(smp["sample_id"].astype(str))
+    batch, conc = _pairs(a.batch, "--batch"), _pairs(a.conc, "--conc")
+    for col in [a.participant] + list(batch.values()) + list(conc.values()) + \
+            [c.strip() for c in a.confound.split(",") if c.strip()]:
+        if col and col not in meta.columns:
+            say("warning: column %s not in the samples table (export --metadata); ignored" % col)
+    group = a.group if a.group in meta.columns else ""
+    if a.group and not group:
+        say("warning: group column %s not in the samples table: no balance or confounding check" % a.group)
+    part = a.participant if a.participant in meta.columns else ""
+    pmap = {k: v for k, v in meta[part].items() if pd.notna(v)} if part else None
+    done = {"group": group, "participant": part, "batch": batch, "conc": conc, "habitat": a.habitat}
+    ident = None
+    sp = C.profiles(a.data, "species")
+    if "mg" in sp and "mt" in sp:
+        ident = C.identity(sp["mg"], sp["mt"], pmap, C.qc_value(a.data, "mt", "trimmed:pairs"),
+                           a.identity_min_pairs, a.identity_min_rel, a.identity_strong)
+        write_table(ident, a.data, "qc_identity", a.format)
+        n = ident["category"].value_counts()
+        ok = int(n.get("own_sample", 0) + n.get("own_participant", 0))
+        tested = int(len(ident) - n.get("not_assessable", 0))
+        say("identity: own mg most similar for %d of %d assessable mt libraries (%s)"
+            % (ok, tested, ", ".join("%s %d" % (c, n.get(c, 0)) for c in C.CATEGORIES)))
+        done["identity"] = {c: int(n.get(c, 0)) for c in C.CATEGORIES}
+    else:
+        say("identity: needs species profiles of mg and mt; skipped")
+    load = None
+    gen = C.profiles(a.data, "genus")
+    if gen:
+        kit = C.kit_list(a.kit_list) if a.kit_list else None
+        rules = C.contaminants(gen, meta, batch=batch, conc=conc, group=group, kit=kit, habitat=a.habitat)
+        write_table(rules, a.data, "qc_contaminant_rules", a.format)
+        load = C.contaminant_load(gen, rules)
+        write_table(load, a.data, "qc_contaminant_load", a.format)
+        for o, x in rules.groupby("omic"):
+            c = sorted(x.loc[x["status"] == "contaminant", "genus"])
+            su = sorted(x.loc[x["status"] == "suspect", "genus"])
+            say("contaminants %s: %s; suspects: %s" % (o, ", ".join(c) or "none", ", ".join(su) or "none"))
+            done.setdefault("contaminants", {})[o] = c
+    metrics = C.sample_metrics(a.data, ident, load)
+    if group:
+        bal = C.balance(metrics, meta, group, part)
+        write_table(bal, a.data, "qc_balance", a.format)
+        for _, r in bal[bal["p"] < 0.05].iterrows():
+            say("balance: %s differs between groups (%s, p = %.3g; medians %s)"
+                % (r["metric"], r["test"], r["p"], r["medians"]))
+        cols = list(dict.fromkeys(list(batch.values()) + [c.strip() for c in a.confound.split(",") if c.strip()]))
+        conf = C.confounding(meta, group, cols)
+        write_table(conf, a.data, "qc_confounding", a.format)
+        for _, r in conf[conf["flag"]].iterrows():
+            say("warning: %s is confounded with %s (Cramer's V %.2f): group and batch effects cannot be separated"
+                % (r["batch"], group, r["cramers_v"]))
+    return ident, done
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="imp-explorer qc", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -206,6 +290,26 @@ def main(argv=None):
     ap.add_argument("--min-mg-pairs", type=float, default=1e6, help="mg read pairs after trimming  [1e6]")
     ap.add_argument("--min-mt-pairs", type=float, default=1e6, help="mt read pairs after trimming  [1e6]")
     ap.add_argument("--list-layers", action="store_true", help="only print the layers of the release and stop")
+    g = ap.add_argument_group("study checks (qcchecks)")
+    g.add_argument("--no-checks", action="store_true", help="skip identity, contaminant, balance and batch checks")
+    g.add_argument("--group", default="group", help="group column for the balance and batch checks  [group]")
+    g.add_argument("--participant", default="", help="participant column: repeated samples of one person (identity "
+                   "check across visits; balance on one median per participant)")
+    g.add_argument("--batch", default="", help="library batch column per layer, e.g. 'mt=mt_plate,mg=mg_flowcell' "
+                   "(contaminant rule 'batch' and the confounding check)")
+    g.add_argument("--confound", default="", help="more columns to check against the group, comma-separated "
+                   "(e.g. extraction_date,sequencing_run)")
+    g.add_argument("--conc", default="", help="extract concentration per layer, e.g. 'mg=dna_ng_ul,mt=rna_ng_ul' "
+                   "(contaminant rule 'low_input')")
+    g.add_argument("--habitat", default="gut", choices=("gut", "oral", "none"),
+                   help="genera of the kit list native to the habitat are not kit contaminants  [gut]")
+    g.add_argument("--kit-list", default="", help="TSV, first column genus: replaces the Salter et al. 2014 list")
+    g.add_argument("--identity-min-pairs", type=float, default=5e6,
+                   help="identity check: mt libraries below this many trimmed read pairs are not assessed  [5e6]")
+    g.add_argument("--identity-min-rel", type=float, default=1e-4,
+                   help="identity check: a species counts as present from this relative abundance  [1e-4]")
+    g.add_argument("--identity-strong", type=float, default=-1.5,
+                   help="identity check: margin at or below which a check is strong (FAIL)  [-1.5]")
     ap.add_argument("--format", default="auto", choices=("auto", "parquet", "tsv"))
     a = ap.parse_args(argv)
     if not os.path.isdir(a.data):
@@ -214,7 +318,10 @@ def main(argv=None):
         for layer, got in sorted(layer_samples(a.data).items()):
             print("%s\t%d samples" % (layer, len(got)))
         return 0
-    t, notes = build(a.data, a.flags, a.min_mg_pairs, a.min_mt_pairs)
+    ident, checks = None, {}
+    if not a.no_checks:
+        ident, checks = run_checks(a)
+    t, notes = build(a.data, a.flags, a.min_mg_pairs, a.min_mt_pairs, identity=ident)
     for n in notes:
         say("warning: " + n)
     write_table(t, a.data, "sample_qc", a.format)
@@ -224,7 +331,7 @@ def main(argv=None):
         say("  %-24s %s" % (r["layer"], "  ".join("%s %d" % (lv, r[lv]) for lv in LEVELS)))
     m = read_manifest(a.data)
     m["sample_qc"] = {"flags": os.path.abspath(a.flags) if a.flags else "", "min_mg_pairs": a.min_mg_pairs,
-                      "min_mt_pairs": a.min_mt_pairs,
+                      "min_mt_pairs": a.min_mt_pairs, "checks": checks,
                       "counts": {r["layer"]: {lv: int(r[lv]) for lv in LEVELS} for _, r in s.iterrows()}}
     with open(os.path.join(a.data, "manifest.json"), "w") as fh:
         json.dump(m, fh, indent=2, default=str)

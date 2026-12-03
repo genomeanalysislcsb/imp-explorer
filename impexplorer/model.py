@@ -64,6 +64,35 @@ TABLES = {
         "keys": ["sample_id", "layer"],
         "columns": ["sample_id", "layer", "status", "reasons", "source"],
     },
+    "qc_identity": {
+        "doc": "MG-MT identity check per sample with an mt profile: rarity-weighted shared species, z per mg, margin "
+               "own vs best other person, category; written by 'imp-explorer qc'",
+        "keys": ["sample_id"],
+        "columns": ["sample_id", "participant", "mt_pairs", "mt_species", "own_z", "own_best", "other_z",
+                    "other_best", "other_participant", "margin", "other_in_top5", "category", "reason"],
+    },
+    "qc_contaminant_rules": {
+        "doc": "contaminant rules per layer and genus (rna_no_dna, batch, low_input, kit_list) and the status "
+               "(contaminant, suspect); written by 'imp-explorer qc'",
+        "keys": ["omic", "genus"],
+        "columns": ["omic", "genus", "prevalence", "mean_rel", "mt_samples", "mg_share", "rna_no_dna", "batch_q",
+                    "batch_eta2", "batch", "input_rho", "input_q", "low_input", "kit_list", "rules", "status"],
+    },
+    "qc_contaminant_load": {
+        "doc": "share of each sample's genus profile in contaminant genera, per layer; written by 'imp-explorer qc'",
+        "keys": ["sample_id", "omic"],
+        "columns": ["sample_id", "omic", "share", "genera", "top_genus"],
+    },
+    "qc_balance": {
+        "doc": "QC metrics compared between the groups (per sample or per participant); written by 'imp-explorer qc'",
+        "keys": ["metric"],
+        "columns": ["metric", "unit", "groups", "n", "medians", "test", "p", "q"],
+    },
+    "qc_confounding": {
+        "doc": "group against batch columns: Cramer's V, chi-square p, flag (V >= 0.5); written by 'imp-explorer qc'",
+        "keys": ["batch"],
+        "columns": ["batch", "levels", "n", "cramers_v", "p", "flag"],
+    },
 }
 
 MIMAG = (("high", 90, 5), ("medium", 50, 10))      # (tier, min completeness, max contamination)

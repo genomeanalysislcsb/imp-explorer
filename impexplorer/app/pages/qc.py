@@ -1,10 +1,11 @@
-"""QC: any QC metric by group, and two metrics against each other (outliers, depth effects)."""
+"""QC: any QC metric by group, two metrics against each other (outliers, depth effects) and, after 'imp-explorer qc',
+the study checks: MG-MT identity, contaminant genera and their load, QC balance between groups, group vs batch."""
 import numpy as np
 import plotly.graph_objects as go
 from dash import Input, Output, html
 
 from ..ui import GLOBAL, Page, card, control, dd, graph, style, empty_fig
-from ._common import box_by_group, selection
+from ._common import box_by_group, grid, selection
 
 CURATED = [("mg", "raw:pairs", "mg read pairs (raw)"), ("mg", "trimmed:pairs", "mg read pairs (trimmed)"),
            ("mt", "raw:pairs", "mt read pairs (raw)"), ("mt", "trimmed:pairs", "mt read pairs (trimmed)"),
@@ -56,10 +57,105 @@ def layout(data):
                                               className="controls"), graph("qc-xy"),
                  note="one point per sample; hover for the id"),
         ], className="grid g2"),
-    ])
+    ] + checks_layout(data))
+
+
+IDENTITY_COLORS = {"own_sample": "#4c78a8", "own_participant": "#72b7b2", "check": "#f58518",
+                   "strong_check": "#e45756", "not_assessable": "#bab0ac"}
+
+
+def identity_fig(t):
+    t = t[t["category"] != "not_assessable"]
+    if t.empty:
+        return empty_fig("no assessable mt library")
+    fig = go.Figure()
+    for cat, col in IDENTITY_COLORS.items():
+        x = t[t["category"] == cat]
+        if len(x):
+            fig.add_trace(go.Scatter(x=x["own_z"], y=x["other_z"], mode="markers", name="%s (%d)" % (cat, len(x)),
+                                     text=x["sample_id"].astype(str), customdata=x["other_best"].astype(str),
+                                     marker=dict(size=8, color=col, opacity=0.85, line=dict(width=0.5, color="#fff")),
+                                     hovertemplate="%{text}<br>own %{x:.2f}<br>best other %{y:.2f} "
+                                                   "(%{customdata})<extra></extra>"))
+    lo = float(np.nanmin([t["own_z"].min(), t["other_z"].min()]))
+    hi = float(np.nanmax([t["own_z"].max(), t["other_z"].max()]))
+    fig.add_trace(go.Scatter(x=[lo, hi], y=[lo, hi], mode="lines", line=dict(color="#888", dash="dash", width=1),
+                             showlegend=False, hoverinfo="skip"))
+    fig.update_xaxes(title="similarity to the own mg (z)")
+    fig.update_yaxes(title="similarity to the best other person's mg (z)")
+    return style(fig, 420)
+
+
+def checks_layout(data):
+    """cards of the study checks of 'imp-explorer qc' (only the tables present)"""
+    out = []
+    if data.has("qc_identity"):
+        t = data.q("SELECT * FROM qc_identity")
+        n = t["category"].value_counts()
+        tested = len(t) - int(n.get("not_assessable", 0))
+        ok = int(n.get("own_sample", 0) + n.get("own_participant", 0))
+        flagged = t[t["category"].isin(["check", "strong_check", "not_assessable"])]
+        out.append(html.Div([
+            card("MG-MT identity", _fig(identity_fig(t)),
+                 note="one point per mt library: rarity-weighted shared species with its own mg vs the most similar "
+                      "mg of another person; above the line the mt looks more like someone else's. Own mg most "
+                      "similar: %d of %d assessable." % (ok, tested)),
+            card("Libraries to check", grid("qc-identity-grid", flagged[[
+                c for c in ("sample_id", "participant", "category", "margin", "other_best", "other_participant",
+                            "other_in_top5", "mt_pairs", "reason") if c in flagged.columns]], height=420,
+                number_cols=("margin", "mt_pairs")),
+                note="check -> WARN, strong check -> FAIL of the mt layer in the sample QC; taxonomy cannot prove a "
+                     "mix-up (read fingerprints or strains can)"),
+        ], className="grid g2"))
+    if data.has("qc_contaminant_rules"):
+        r = data.q("SELECT * FROM qc_contaminant_rules WHERE status IN ('contaminant', 'suspect') "
+                   "ORDER BY omic, status, genus")
+        omics = sorted(data.q("SELECT DISTINCT omic FROM qc_contaminant_rules")["omic"].astype(str)) \
+            if not data.has("qc_contaminant_load") else \
+            sorted(data.q("SELECT DISTINCT omic FROM qc_contaminant_load")["omic"].astype(str))
+        cards = [card("Contaminant genera", grid("qc-cont-grid", r[[c for c in (
+            "omic", "genus", "status", "rules", "prevalence", "mean_rel", "mg_share", "batch_q", "batch_eta2",
+            "input_rho") if c in r.columns]], height=420, number_cols=("prevalence", "mean_rel", "mg_share",
+                                                                       "batch_q", "batch_eta2", "input_rho")),
+            note="found from the data (no blanks): contaminant = mt RNA without DNA, or kit list + a batch / "
+                 "low-input rule; suspect = a data rule only. 'imp-explorer cohort' removes the contaminants.")]
+        if data.has("qc_contaminant_load") and omics:
+            cards.append(card("Contaminant load", html.Div([control("layer", dd("qc-cont-omic", omics, omics[-1]))],
+                                                           className="controls"), graph("qc-cont-box"),
+                              note="share of each sample's genus profile in contaminant genera; equal shares in "
+                                   "the groups cannot make a group difference"))
+        out.append(html.Div(cards, className="grid g2"))
+    if data.has("qc_balance") or data.has("qc_confounding"):
+        cards = []
+        if data.has("qc_balance"):
+            b = data.q("SELECT * FROM qc_balance ORDER BY p")
+            cards.append(card("QC balance between groups", grid("qc-balance-grid", b, height=380,
+                                                                 number_cols=("p", "q")),
+                              note="every QC metric compared between the groups of the qc run (per participant "
+                                   "when unit = participant); small p = the groups were not sequenced or processed "
+                                   "alike"))
+        if data.has("qc_confounding"):
+            c = data.q("SELECT * FROM qc_confounding ORDER BY cramers_v DESC")
+            bad = c[c["flag"].astype(str).str.lower().isin(("true", "1"))]
+            warn = html.P("Confounded with the group: %s. A group difference in these layers cannot be told apart "
+                          "from a batch effect; report results with and without the batch term."
+                          % ", ".join("%s (V = %.2f)" % (x, v) for x, v in zip(bad["batch"], bad["cramers_v"])),
+                          className="note") if len(bad) else None
+            cards.append(card("Group vs batch", warn, grid("qc-conf-grid", c, height=260,
+                                                           number_cols=("cramers_v", "p")),
+                              note="Cramer's V between the group and each batch column (0 = independent, "
+                                   "1 = one batch per group); V >= 0.5 is flagged"))
+        out.append(html.Div(cards, className="grid g2"))
+    return out
+
+
+def _fig(fig):
+    from dash import dcc
+    return dcc.Graph(figure=fig, config={"displaylogo": False})
 
 
 def register(app, data):
+    register_checks(app, data)
     @app.callback(Output("qc-box", "figure"), Input("qc-metric", "value"), Input("qc-log", "value"),
                   Input(GLOBAL[0], "value"), Input(GLOBAL[1], "value"), Input(GLOBAL[2], "value"), Input(GLOBAL[3], "value"))
     def _box(key, scale, group, fcol, fval, qcm=None):
@@ -94,6 +190,23 @@ def register(app, data):
         fig.update_xaxes(title=label(opts, kx))
         fig.update_yaxes(title=label(opts, ky))
         return style(fig, 420)
+
+
+def register_checks(app, data):
+    if not data.has("qc_contaminant_load"):
+        return
+
+    @app.callback(Output("qc-cont-box", "figure"), Input("qc-cont-omic", "value"),
+                  Input(GLOBAL[0], "value"), Input(GLOBAL[1], "value"), Input(GLOBAL[2], "value"))
+    def _cont(omic, group, fcol, fval):
+        if not omic:
+            return empty_fig()
+        s, g, cmap = selection(data, group, fcol, fval)
+        d = data.q("SELECT sample_id, share FROM qc_contaminant_load WHERE omic = ?", [omic])
+        d["sample_id"] = d["sample_id"].astype(str)
+        d = d[d["sample_id"].isin(s["sample_id"].astype(str))]
+        return box_by_group(100 * d.set_index("sample_id")["share"], g, cmap,
+                            "%% of the %s genus profile in contaminant genera" % omic, height=420)
 
 
 PAGE = Page(path="/qc", name="QC", order=10, layout=layout, register=register, requires=("qc",))
