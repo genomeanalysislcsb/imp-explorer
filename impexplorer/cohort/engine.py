@@ -7,7 +7,8 @@ import pandas as pd
 from .data import METRIC_LABEL, READ_METRICS
 from .stats import (TERM_NAMES, bh, bray_curtis, chi2_test, clr, design_matrix, design_ok, euclidean_z, kruskal,
                     log_values, mannwhitney,
-                    nmds, ols_hc3, pcoa, permanova, permanova_partial, van_elteren, isolated_samples)
+                    nmds, ols_hc3, pcoa, permanova, permanova_partial, van_elteren, isolated_samples,
+                    MODEL_MIN_LEVEL)
 
 MIN_N = 3          # samples per side for a comparison
 
@@ -330,10 +331,24 @@ class Analysis:
             if all(v not in ("NA", "") for v in r.values()):
                 rows.append(r)
                 keys.append(s)
+        # levels of categorical terms with fewer than MODEL_MIN_LEVEL samples: their samples are left out of this
+        # model (the fit would otherwise be skipped for the whole layer), and the model says so
+        dropped = []
+        while True:
+            small = [(t, v, n) for t in use if kinds.get(t) == "categorical"
+                     for v, n in pd.Series([r[t] for r in rows]).value_counts().items() if n < MODEL_MIN_LEVEL]
+            if not small:
+                break
+            bad = {(t, v) for t, v, _ in small}
+            dropped += small
+            keep = [i for i, r in enumerate(rows) if not any((t, r[t]) in bad for t in use)]
+            rows, keys = [rows[i] for i in keep], [keys[i] for i in keep]
         if len(keys) < max(8, len(use) + 4) or not use:
             return None
         ref = {C.group_col: C.ref} if C.group_col else {}
         X, names, owner, info = design_matrix(rows, use, kinds, ref)
+        info = ["left out: %s = %s (%d sample%s < %d)" % (t, v, n, "" if n == 1 else "s", MODEL_MIN_LEVEL)
+                for t, v, n in dropped] + info
         if len(keys) - X.shape[1] < 3 or X.shape[1] < 2:
             return None
         missing = [t for t in spec["terms"] if t not in use]

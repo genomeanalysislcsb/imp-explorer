@@ -15,9 +15,12 @@ def main(argv=None):
               "  proteomics    add metaproteomics results (taxa / KEGG per fraction, protein catalogue) to a release\n"
               "  metabolomics  add metabolomics results (generic assay / feature / value tables) to a release\n"
               "  qc      QC status of every sample per layer (flags; manual exclusions, e.g. of a paper)\n"
-              "  run     start the explorer on a release directory")
+              "  run     start the explorer on a release directory\n"
+              "  doctor  versions, code commit and the optional packages each command needs")
         return 0
     cmd, rest = argv[0], argv[1:]
+    if cmd == "doctor":
+        return doctor()
     if cmd == "export":
         from .export import main as m
     elif cmd == "modules":
@@ -44,6 +47,27 @@ def main(argv=None):
         print("unknown command %s" % cmd, file=sys.stderr)
         return 1
     return m(rest)
+
+
+NEEDS = {"export": ["pyarrow (Parquet; else TSV.gz)"], "cohort": ["scipy", "matplotlib (report; --no-report without)"],
+         "qc": ["sourmash (only --sourmash)"], "metadata": ["openpyxl (only .xlsx)"],
+         "run": ["dash", "dash-ag-grid", "plotly", "duckdb", "pyarrow", "scipy"]}
+
+
+def doctor():
+    """imp-explorer doctor: which code runs, and which optional packages each command finds"""
+    import importlib.util
+    from .release import provenance
+    pv = provenance([])
+    print("imp-explorer %s%s, Python %s on %s" % (pv["impexplorer"], " (commit %s)" % pv["commit"] if pv["commit"]
+                                                 else "", pv["python"], pv["host"]))
+    ok = True
+    for cmd, pkgs in NEEDS.items():
+        miss = [p for p in pkgs if importlib.util.find_spec(p.split()[0].replace("-", "_")) is None]
+        ok &= not [p for p in miss if "(" not in p]
+        print("  %-9s %s" % (cmd, "ok" if not miss else "missing: " + ", ".join(miss)))
+    print("  packages: " + ", ".join("%s %s" % kv for kv in pv["packages"].items()))
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

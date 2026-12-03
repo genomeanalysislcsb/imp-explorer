@@ -1,7 +1,12 @@
 """Release directory: one file per table (Parquet if pyarrow is installed, else TSV.gz) + manifest.json."""
 import datetime
+import importlib.metadata
 import json
 import os
+import platform
+import socket
+import subprocess
+import sys
 
 import pandas as pd
 
@@ -43,9 +48,43 @@ def table_path(release, name):
     return None
 
 
+PACKAGES = ("pandas", "numpy", "pyarrow", "scipy", "matplotlib", "dash", "dash-ag-grid", "plotly", "duckdb",
+            "openpyxl", "sourmash")
+
+
+def code_commit():
+    """git commit of the imp-explorer code that runs (with '-dirty' for local changes), or '' (installed package)"""
+    d = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    try:
+        c = subprocess.run(["git", "-C", d, "describe", "--always", "--dirty", "--abbrev=10"], stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL, universal_newlines=True, timeout=10)
+        return c.stdout.strip() if c.returncode == 0 else ""
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def package_versions(names=PACKAGES):
+    out = {}
+    for n in names:
+        try:
+            out[n] = importlib.metadata.version(n)
+        except importlib.metadata.PackageNotFoundError:
+            pass
+    return out
+
+
+def provenance(argv=None):
+    """which code made a result: imp-explorer version and commit, Python and package versions, command line"""
+    return {"impexplorer": __version__, "commit": code_commit(), "python": platform.python_version(),
+            "packages": package_versions(), "command": " ".join(["imp-explorer"] + list(sys.argv[1:] if argv is None
+                                                                                       else argv)),
+            "host": socket.gethostname(), "time": datetime.datetime.now().isoformat(timespec="seconds")}
+
+
 def write_manifest(outdir, tables, study, sources, extra=None):
     m = {"release": os.path.basename(os.path.abspath(outdir)), "study": study,
          "created": datetime.datetime.now().isoformat(timespec="seconds"), "impexplorer": __version__,
+         "provenance": provenance(),
          "tables": {k: {"rows": int(len(v)), "file": os.path.basename(p), "doc": TABLES.get(k, {}).get("doc", "")}
                     for k, (v, p) in tables.items()},
          "sources": sources}

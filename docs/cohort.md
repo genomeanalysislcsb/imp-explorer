@@ -188,7 +188,7 @@ are dropped and reported.
 
 Features: ≥ 10 reads in ≥ `--prevalence` of the model's samples, CLR with pseudocount 0.5 over these features.
 
-A fit is skipped if it has fewer than 20 samples, fewer than 3 samples in a level, or a sample with leverage > 0.95.
+Samples in a level of a categorical term with fewer than 3 samples (e.g. a visit with 2 samples) are left out of that model, and the models overview says which (`left out: visit = M6 (2 samples < 3)`); before, the whole fit was skipped. A fit is skipped if it then has fewer than 20 samples or a sample with leverage > 0.95.
 
 BH-FDR is per model, layer and term. The models are the `M1 … Mn` of the sRNA-IMP cohort analysis when its config is
 used.
@@ -298,13 +298,13 @@ libraries to check, the contaminant genera and suspects (and which were removed)
 ```text
 <release>/cohort/
 ├── cohort.report.pdf, cohort.report.html
-├── cohort.settings.json            settings, layers, models, notes (also in the release manifest under "cohort")
+├── cohort.settings.json            settings, layers, models, notes, provenance (also in the release manifest under "cohort")
 ├── tables/
 │   ├── cohort.metadata.tsv         merged metadata
 │   ├── cohort.sample_metrics.tsv   per-sample metrics + alpha diversity, group, block
 │   ├── cohort.qc_flags.tsv         QC level and reasons per sample
 │   ├── cohort.sample_qc_metrics.tsv  every sample (flagged ones included): metrics, qc_level, qc_reasons
-│   └── cohort.<layer>.counts.tsv   feature x sample matrices (ratio layers: .log2ratio.tsv), for other tools
+│   └── cohort.<layer>.counts.tsv.gz  feature x sample matrices (ratio layers: .log2ratio.tsv.gz), for other tools
 └── stats/
     ├── cohort.design.tsv, cohort.qc_summary.tsv, cohort.covariates.tsv
     ├── cohort.read_processing.tsv  read-processing metrics: n, median, quartiles, range overall and per group

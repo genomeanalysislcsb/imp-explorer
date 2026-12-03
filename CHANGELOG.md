@@ -2,6 +2,17 @@
 
 ## unreleased
 
+- **Provenance**: the release manifest (`provenance`) and `cohort.settings.json` record which code made them: version,
+  git commit of the imp-explorer checkout (`-dirty` with local changes), Python and package versions, command line,
+  host, time (before: only the version, 0.5.0). New command `imp-explorer doctor`: the same, plus the optional packages
+  each command finds.
+- cohort: missing optional packages (scipy; matplotlib for the report) are reported before any work; before, the run
+  failed at the report step after the statistics and left an incomplete folder.
+- cohort models: samples in a level with fewer than 3 samples are left out of that model (and named in the models
+  overview) instead of skipping the model for the whole layer (COVALUX: no fit by visit because one visit had 2
+  samples).
+- cohort: the layer matrices in `tables/` are written gzipped (`cohort.<layer>.counts.tsv.gz`): most of a cohort
+  folder, written again for every design.
 - **Study checks in `imp-explorer qc`** (after the QC of the COVALUX analysis, A. Cosic): MG-MT identity check
   (rarity-weighted shared species, z per mg, margin own vs other person; check -> WARN, strong check -> FAIL of the mt
   layer), contaminant genera without blanks (mt RNA without DNA, library batch, Salter et al. 2014 kit list minus the

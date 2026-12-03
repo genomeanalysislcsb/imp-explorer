@@ -13,7 +13,7 @@ import time
 import pandas as pd
 
 from .. import __version__
-from ..release import read_manifest, read_table, table_path, write_table
+from ..release import provenance, read_manifest, read_table, table_path, write_table
 from . import settings
 from .data import Cohort, METRIC_LABEL
 from .engine import Analysis
@@ -40,7 +40,8 @@ def write_outputs(C, A, res, a):
     meta.drop(columns=[c for c in ("imp_dir",) if c in meta.columns]).to_csv(
         os.path.join(tdir, "cohort.metadata.tsv"), sep="\t")
     for key, L in C.layers.items():
-        L.M.T.to_csv(os.path.join(tdir, "cohort.%s.%s.tsv" % (key, {"counts": "counts", "metab": "values", "auc": "auc"}.get(L.kind, "log2ratio"))),
+        # gzip: the layer matrices are most of a cohort folder (written for every design)
+        L.M.T.to_csv(os.path.join(tdir, "cohort.%s.%s.tsv.gz" % (key, {"counts": "counts", "metab": "values", "auc": "auc"}.get(L.kind, "log2ratio"))),
                      sep="\t", float_format="%.6g")
     for name, df in res.items():
         if isinstance(df, pd.DataFrame):
@@ -69,7 +70,15 @@ def settings_dict(C, A, a):
             "contig_min_share": a.contig_min_share,
             "contaminants": getattr(C, "contaminants_removed", {}),
             "samples": len(C.samples), "kept": len(C.kept), "excluded": C.excluded,
-            "config": os.path.abspath(a.config) if a.config else "", "from_config": a.from_config, "notes": C.log}
+            "config": os.path.abspath(a.config) if a.config else "", "from_config": a.from_config,
+            "provenance": provenance(), "notes": C.log}
+
+
+def missing_packages(a):
+    """optional packages the cohort run will need, checked before any work (the report used to fail at the end)"""
+    import importlib.util
+    need = ["scipy"] + ([] if a.no_report else ["matplotlib"])
+    return [p for p in need if importlib.util.find_spec(p) is None]
 
 
 def main(argv=None):
@@ -77,6 +86,12 @@ def main(argv=None):
     if a.write_config:
         sys.stderr.write("[cohort] settings template written to %s\n" % a.write_config)
         return 0
+    miss = missing_packages(a)
+    if miss:
+        sys.stderr.write("[cohort] missing Python package(s): %s - install them (pip install 'imp-explorer[cohort]'"
+                         ")%s; nothing was run\n" % (", ".join(miss), " or use --no-report" if miss == ["matplotlib"]
+                                                       else ""))
+        return 2
     t0 = time.time()
     if a.term_names:
         load_term_names(a.term_names)

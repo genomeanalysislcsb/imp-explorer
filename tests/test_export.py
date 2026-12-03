@@ -255,11 +255,14 @@ def test_cohort_on_fixture(tmp_path):
     assert {"case_a vs control (site_1, site_2)", "control: site_2 vs site_1"} <= set(ft["comparison"])
     pm = pd.read_csv(c / "stats" / "cohort.permanova.tsv", sep="\t")
     assert "groups | site (partial)" in set(pm["comparison"])
-    assert (c / "tables" / "cohort.ratio.kegg_module.log2ratio.tsv").exists()
+    assert (c / "tables" / "cohort.ratio.kegg_module.log2ratio.tsv.gz").exists()
     if not report:
         assert (c / "cohort.report.pdf").stat().st_size > 10000 and (c / "cohort.report.html").exists()
     man = read_manifest(str(out))
     assert man["cohort"]["reference"] == "control" and man["cohort"]["models"][2]["note"] == "age within case_a"
+    # provenance: which code made the release and the cohort results
+    for pv in (man["provenance"], man["cohort"]["provenance"]):
+        assert pv["impexplorer"] and pv["python"] and "pandas" in pv["packages"] and pv["command"]
     assert len(read_table(str(out), "cohort_models")) == len(mo)
     try:
         import dash  # noqa: F401
@@ -1634,3 +1637,29 @@ def test_parse_kreport_layouts(tmp_path):
     want = {"Cucumis": ("Eukaryota", "Viridiplantae"), "Megamonas": ("Bacteria", "Bacillati")}
     assert qcchecks.parse_kreport(p6, set(want)) == want
     assert qcchecks.parse_kreport(p8, set(want)) == want
+
+
+def test_cohort_small_levels(tmp_path):
+    """a model term with a level of < 3 samples: those samples are left out and the model is fitted (it used to be
+    skipped for the whole layer), and the overview says which level was left out"""
+    from impexplorer import cohort
+    root = make_fixture.main(str(tmp_path), n=30)
+    out = tmp_path / "release"
+    export.main(["--imp-root", root, "--metadata", str(tmp_path / "metadata.tsv"), "--out", str(out),
+                 "--threads", "2"])
+    ids = ["S%02d" % i for i in range(1, 31)]
+    pd.DataFrame({"sample_id": ids, "visit": ["M6" if i < 2 else ("M0" if i % 2 else "M3") for i in range(30)]}) \
+        .to_csv(tmp_path / "visits.tsv", sep="\t", index=False)
+    rc = cohort.main(["--data", str(out), "--metadata", str(tmp_path / "visits.tsv"), "--model", "visit+sex",
+                      "--permutations", "9", "--nmds", "", "--layers", "kraken.genus.mg", "--no-report",
+                      "--no-release-tables", "--out", str(tmp_path / "c")])
+    assert rc == 0
+    ov = pd.read_csv(tmp_path / "c" / "stats" / "cohort.models_overview.tsv", sep="\t")
+    r = ov[(ov["model"] == "M1") & (ov["layer"] == "kraken.genus.mg")].iloc[0]
+    assert r["features"] > 0 and "left out: visit = M6 (2 samples < 3)" in r.iloc[-1]
+
+
+def test_cohort_missing_package_checked_first():
+    from impexplorer.cohort import missing_packages
+    import argparse
+    assert isinstance(missing_packages(argparse.Namespace(no_report=True)), list)
