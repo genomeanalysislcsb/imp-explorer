@@ -295,7 +295,7 @@ class Report:
             if len(fl):
                 items.append(("table", "Metatranscriptomes to check (%d)" % len(fl),
                               fl[[c for c in ("sample_id", "category", "margin", "own_z", "other_best", "other_z",
-                                              "mt_species", "sm_verdict", "sm_own", "sm_other") if c in fl.columns]]))
+                                              "mt_species", "sm_verdict", "sm_own", "sm_other", "sm_shift") if c in fl.columns]]))
         if "qc_contaminant_rules" in have:
             r = read_table(rel, "qc_contaminant_rules")
             r = r[r["status"].isin(["contaminant", "suspect", "exempt"])]

@@ -116,7 +116,13 @@ of the mt k-mers in each mg is written to `qc_identity`:
 | column | meaning |
 | --- | --- |
 | `sm_own` / `sm_other` | share of the mt k-mers found in the own mg / in the matched mg |
-| `sm_verdict` | `confirmed` (sm_other ≥ 2 × sm_own), `not_confirmed` (sm_own ≥ sm_other), `unclear`, `no_reads` |
+| `sm_shift` | (sm_other − sm_own) / (control own − control cross): how far the library moves toward the other person, in units of the typical difference between an own and another person's mg |
+| `sm_verdict` | `confirmed` (sm_shift ≥ 0.5), `not_confirmed` (sm_shift ≤ 0), `unclear`, `no_reads`; without controls: confirmed with sm_other ≥ 2 × sm_own |
+
+Containment levels depend on depth, diversity and the share of the genome that is transcribed, so the verdict is
+calibrated on the controls of the same release rather than on a fixed ratio. In Expobiome the controls gave 0.44
+(own) and 0.14 (another person); the two swapped pairs had 0.37–0.55 in the partner's mg and 0.11–0.27 in their own
+(sm_shift 0.5–1.2).
 
 A strong check the reads do not confirm becomes WARN instead of FAIL; the reasons in `sample_qc` carry both
 containments. The log also gives the median own and cross-person containment of the controls. Sketches are kept in

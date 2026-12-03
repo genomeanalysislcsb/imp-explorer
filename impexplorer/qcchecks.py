@@ -17,9 +17,11 @@ identity      Does each metatranscriptome (mt) come from the same person as its 
               Table qc_identity; check -> WARN, strong_check -> FAIL of the mt layer in sample_qc.
               --sourmash (optional) confirms the flagged libraries with the reads: k-mer sketches of the
               preprocessed R1 reads (sourmash, k 31, scaled 1000) of the flagged mt, its own mg and the mg it
-              matches; containment of the mt k-mers in each mg (sm_own, sm_other) -> sm_verdict confirmed
-              (sm_other >= 2 x sm_own), not_confirmed (sm_own >= sm_other: FAIL becomes WARN), unclear, no_reads.
-              A few unflagged samples are sketched as controls (typical own and cross containment).
+              matches; containment of the mt k-mers in each mg (sm_own, sm_other). Unflagged samples are
+              sketched as controls: median containment in the own mg and in another person's mg; sm_shift =
+              (sm_other - sm_own) / (control own - control cross) -> sm_verdict confirmed (sm_shift >= 0.5),
+              not_confirmed (sm_shift <= 0: FAIL becomes WARN), unclear, no_reads. Without controls:
+              confirmed with sm_other >= 2 x sm_own.
 
 contaminants  Contaminant genera without blanks, from the data, per layer (mg, mt):
               rna_no_dna   (mt) genus >= 1e-4 in the mt of a sample, while the mg of the same samples has it
@@ -101,23 +103,24 @@ NON_MICROBIAL_KINGDOMS = {"Viridiplantae", "Metazoa"}
 
 
 def parse_kreport(path, genera):
-    """Kraken2 report (pct, clade reads, direct reads, rank code, taxid, indented name) -> {genus: (domain,
-    kingdom)} for the genera asked for (the lineage is read from the indentation)"""
+    """Kraken2 report -> {genus: (domain, kingdom)} for the genera asked for (the lineage is read from the
+    indentation). Rank code, taxid and name are the last three columns: 6 columns (pct, clade reads, direct reads,
+    rank, taxid, name) or 8 with --report-minimizer-data (two minimizer columns before the rank)"""
     import gzip
     out, stack = {}, []
     op = gzip.open if path.endswith(".gz") else open
     with op(path, "rt", errors="replace") as fh:
         for ln in fh:
             f = ln.rstrip("\n").split("\t")
-            if len(f) < 6 or not f[3]:
+            if len(f) < 6 or not f[-3].strip():
                 continue
-            raw = f[5]
+            rank, raw = f[-3].strip(), f[-1]
             name = raw.strip()
             depth = (len(raw) - len(raw.lstrip(" "))) // 2
             while stack and stack[-1][0] >= depth:
                 stack.pop()
-            stack.append((depth, f[3].strip(), name))
-            if f[3].strip() == "G" and name in genera and name not in out:
+            stack.append((depth, rank, name))
+            if rank == "G" and name in genera and name not in out:
                 dom = next((n for _, r, n in stack if r == "D"), "")
                 kng = next((n for _, r, n in stack if r == "K"), "")
                 out[name] = (dom, kng)
@@ -154,12 +157,32 @@ def lineage(release, genera, max_reports=60, dirs=None):
         if not os.path.isdir(d):
             continue
         for o in ("mt", "mg"):
-            p = find(d, "Analysis/taxonomy/kraken/%s.kraken.report" % o,
-                     "Analysis/taxonomy/kraken/%s.kraken.unfiltered.report" % o)
+            p = kraken_report(d, o)
             if p:
                 n += 1
                 out.update(parse_kreport(p, want - set(out)))
     return out
+
+
+def kraken_report(d, omic):
+    """a Kraken-style report with the lineage of one omic in an IMP3 folder: the Kraken2 report, else Bracken's
+    genus / species report (same layout), else any *kraken*report* below Analysis/taxonomy"""
+    import glob
+    from .readers.imp3 import find
+    p = find(d, "Analysis/taxonomy/kraken/%s.kraken.report" % omic,
+             "Analysis/taxonomy/kraken/%s.kraken.unfiltered.report" % omic,
+             "Analysis/taxonomy/kraken2/%s.kraken2.report" % omic,
+             "Analysis/taxonomy/kraken/%s.kraken_bracken_genus.report" % omic,
+             "Analysis/taxonomy/kraken/%s.kraken_bracken_genuses.report" % omic,
+             "Analysis/taxonomy/bracken/%s/kraken_bracken_genus.report" % omic,
+             "Analysis/taxonomy/kraken/%s.kraken_bracken_species.report" % omic,
+             "Analysis/taxonomy/bracken/%s/kraken_bracken_species.report" % omic)
+    if p:
+        return p
+    hits = sorted(h for h in glob.glob(os.path.join(d, "Analysis", "taxonomy", "**", "*%s*report*" % omic),
+                                       recursive=True) if "kraken" in os.path.basename(h).lower()
+                  and "contig" not in os.path.basename(h).lower() and os.path.getsize(h) > 0)
+    return hits[0] if hits else None
 
 
 def _bh(p):
@@ -555,7 +578,7 @@ def containment(sig_a, sig_b, k=31):
     return float(_SIGS[sig_a].contained_by(_SIGS[sig_b]))
 
 
-def confirm_identity(ident, imp_dirs, outdir, k=31, scaled=1000, threads=4, controls=5, ratio=2.0,
+def confirm_identity(ident, imp_dirs, outdir, k=31, scaled=1000, threads=4, controls=5, ratio=2.0, shift=0.5,
                      sketch_fn=None, contain_fn=None, log=None):
     """add sm_own, sm_other, sm_verdict to the flagged rows of qc_identity; -> (table, summary dict)"""
     from concurrent.futures import ThreadPoolExecutor
@@ -593,6 +616,11 @@ def confirm_identity(ident, imp_dirs, outdir, k=31, scaled=1000, threads=4, cont
                 sigs[key] = f.result()
             except Exception as e:                      # one broken file must not stop the others
                 log("sourmash: %s %s: %s" % (key[0], key[1], e))
+    own_c = [contain_fn(sigs[(c, "mt")], sigs[(c, "mg")]) for c in ctrl if (c, "mt") in sigs and (c, "mg") in sigs]
+    cross = [contain_fn(sigs[(a, "mt")], sigs[(b, "mg")]) for a, b in zip(ctrl, ctrl[1:] + ctrl[:1])
+             if a != b and (a, "mt") in sigs and (b, "mg") in sigs]
+    gap = float(np.median(own_c) - np.median(cross)) if own_c and cross else np.nan
+    t["sm_shift"] = np.nan
     for i, r in flagged.iterrows():
         sid, other = str(r["sample_id"]), str(r["other_best"])
         a, own, oth = sigs.get((sid, "mt")), sigs.get((sid, "mg")), sigs.get((other, "mg"))
@@ -601,11 +629,14 @@ def confirm_identity(ident, imp_dirs, outdir, k=31, scaled=1000, threads=4, cont
             continue
         so, sx = contain_fn(a, own), contain_fn(a, oth)
         t.loc[i, ["sm_own", "sm_other"]] = [so, sx]
-        t.loc[i, "sm_verdict"] = "confirmed" if sx > 0 and sx >= ratio * so else \
-            "not_confirmed" if so >= sx else "unclear"
-    own_c = [contain_fn(sigs[(c, "mt")], sigs[(c, "mg")]) for c in ctrl if (c, "mt") in sigs and (c, "mg") in sigs]
-    cross = [contain_fn(sigs[(a, "mt")], sigs[(b, "mg")]) for a, b in zip(ctrl, ctrl[1:] + ctrl[:1])
-             if a != b and (a, "mt") in sigs and (b, "mg") in sigs]
+        if np.isfinite(gap) and gap > 0:
+            # calibrated on the controls: (other - own) in units of the typical own - cross-person gap
+            sh = (sx - so) / gap
+            t.loc[i, "sm_shift"] = sh
+            v = "confirmed" if sh >= shift else "not_confirmed" if sh <= 0 else "unclear"
+        else:
+            v = "confirmed" if sx > 0 and sx >= ratio * so else "not_confirmed" if so >= sx else "unclear"
+        t.loc[i, "sm_verdict"] = v
     summary.update({"controls": ctrl, "control_own_median": float(np.median(own_c)) if own_c else None,
                     "control_cross_median": float(np.median(cross)) if cross else None,
                     "verdicts": t.loc[flagged.index, "sm_verdict"].value_counts().to_dict()})

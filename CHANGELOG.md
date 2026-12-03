@@ -16,7 +16,9 @@
   `--exempt`. Report section *Study QC checks* (identity, contaminants, balance, group vs batch).
 - qc `--sourmash` (optional): the flagged mt libraries are checked with k-mer sketches of the preprocessed reads
   (containment of the mt in its own and in the matched mg, unflagged controls for scale); `sm_own`, `sm_other`,
-  `sm_verdict` in `qc_identity`; a strong check the reads do not confirm becomes WARN.
+  `sm_shift`, `sm_verdict` in `qc_identity` (verdict calibrated on the controls: shift >= 0.5 of the typical own vs
+  cross-person difference); a strong check the reads do not confirm becomes WARN. The lineage is also read from
+  Bracken's Kraken-style reports and other `*kraken*report*` files of the IMP3 folder.
 - qc `--imp-root` for releases with relative `imp_dir` (the default of export); export records the root in the
   manifest (`sources.imp_root`), which qc uses when the option is not given.
 

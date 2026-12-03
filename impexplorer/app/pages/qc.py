@@ -102,8 +102,8 @@ def checks_layout(data):
                       "similar: %d of %d assessable." % (ok, tested)),
             card("Libraries to check", grid("qc-identity-grid", flagged[[
                 c for c in ("sample_id", "participant", "category", "margin", "other_best", "other_participant",
-                            "other_in_top5", "sm_verdict", "sm_own", "sm_other", "mt_pairs", "reason")
-                if c in flagged.columns]], height=420, number_cols=("margin", "mt_pairs", "sm_own", "sm_other")),
+                            "other_in_top5", "sm_verdict", "sm_own", "sm_other", "sm_shift", "mt_pairs", "reason")
+                if c in flagged.columns]], height=420, number_cols=("margin", "mt_pairs", "sm_own", "sm_other", "sm_shift")),
                 note="check -> WARN, strong check -> FAIL of the mt layer in the sample QC; taxonomy cannot prove a "
                      "mix-up (read fingerprints or strains can)"),
         ], className="grid g2"))

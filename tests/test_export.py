@@ -1568,7 +1568,20 @@ def test_qc_identity_sourmash(tmp_path):
     r = t.set_index("sample_id").loc["P03_V1"]
     assert r["sm_verdict"] == "confirmed" and r["sm_other"] > r["sm_own"]
     assert sm["control_own_median"] == 0.30 and sm["control_cross_median"] == 0.02
-    assert "P03_V1.mt.k31.s1000.sig" in sketched and len(sketched) <= 3 + 6
+    assert abs(r["sm_shift"] - 1.0) < 1e-9
+
+    # Expobiome-like values: 0.21 own vs 0.37 other is below 2x, but 0.54 of the control gap (0.44 own, 0.14 cross)
+    def expo(a, b):
+        sa, oa = os.path.basename(a).split(".")[:2]
+        sb = os.path.basename(b).split(".")[0]
+        if sa == "P03_V1":
+            return 0.37 if sb.startswith("P07") else 0.206
+        return 0.442 if sa == sb else 0.136
+    t3, _ = qcchecks.confirm_identity(ident, dirs, str(tmp_path / "sm"), controls=3, sketch_fn=fake_sketch,
+                                      contain_fn=expo)
+    r3 = t3.set_index("sample_id").loc["P03_V1"]
+    assert r3["sm_verdict"] == "confirmed" and 0.5 < r3["sm_shift"] < 0.6
+    assert "P03_V1.mt.k31.s1000.sig" in sketched and len(set(sketched)) <= 3 + 6
     q, _ = sampleqc.build(out, identity=t)
     assert q.set_index(["sample_id", "layer"]).loc[("P03_V1", "mt"), "status"] == "FAIL"
     # reads say it is the own library: the strong check becomes a WARN
@@ -1602,3 +1615,22 @@ def test_qc_relative_imp_dirs(tmp_path):
     with open(os.path.join(out, "manifest.json"), "w") as fh:
         json.dump({"sources": {"imp_root": root}}, fh)
     assert os.path.isdir(qcchecks.imp_dirs(out)["P00_V1"])
+
+
+def test_parse_kreport_layouts(tmp_path):
+    """Kraken2 reports with 6 columns and with --report-minimizer-data (8 columns), gzipped"""
+    import gzip
+    from impexplorer import qcchecks
+    lines = [(0, "R", 1, "root"), (1, "D", 2759, "Eukaryota"), (2, "K", 33090, "Viridiplantae"),
+             (5, "G", 3655, "Cucumis"), (1, "D", 2, "Bacteria"), (2, "K", 0, "Bacillati"),
+             (4, "G", 158846, "Megamonas")]
+    p6, p8 = str(tmp_path / "r6.report"), str(tmp_path / "r8.report.gz")
+    with open(p6, "w") as fh:
+        for d, r, t, n in lines:
+            fh.write("0.10\t100\t10\t%s\t%d\t%s%s\n" % (r, t, "  " * d, n))
+    with gzip.open(p8, "wt") as fh:
+        for d, r, t, n in lines:
+            fh.write("0.10\t100\t10\t5000\t3000\t%s\t%d\t%s%s\n" % (r, t, "  " * d, n))
+    want = {"Cucumis": ("Eukaryota", "Viridiplantae"), "Megamonas": ("Bacteria", "Bacillati")}
+    assert qcchecks.parse_kreport(p6, set(want)) == want
+    assert qcchecks.parse_kreport(p8, set(want)) == want

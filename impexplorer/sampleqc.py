@@ -268,10 +268,11 @@ def run_checks(a):
                                                log=say)
                 done["sourmash"] = sm
                 for _, r in ident[ident["sm_verdict"] != ""].iterrows():
-                    say("sourmash: %s -> %s: %s (mt k-mers in own mg %s, in %s's mg %s)" % (
+                    say("sourmash: %s -> %s: %s (mt k-mers in own mg %s, in %s's mg %s%s)" % (
                         r["sample_id"], r["other_best"], r["sm_verdict"],
                         "%.3f" % r["sm_own"] if pd.notna(r["sm_own"]) else "–", r["other_best"],
-                        "%.3f" % r["sm_other"] if pd.notna(r["sm_other"]) else "–"))
+                        "%.3f" % r["sm_other"] if pd.notna(r["sm_other"]) else "–",
+                        "; shift %.2f of the control gap" % r["sm_shift"] if pd.notna(r.get("sm_shift")) else ""))
                 if sm.get("control_own_median") is not None:
                     say("sourmash controls (%d unflagged samples): own %.3f, other person %s (median containment)"
                         % (len(sm["controls"]), sm["control_own_median"],
@@ -296,8 +297,9 @@ def run_checks(a):
             say("lineage of %d genera from the Kraken2 reports (plants and animals left out of the contaminant "
                 "rules)" % len(lin))
         else:
-            say("warning: no Kraken2 reports reachable (imp_dir of the samples): plants, animals and eukaryotes "
-                "are not recognised; use --exempt for them")
+            d0 = next((d for d in dirs.values() if os.path.isdir(d)), "")
+            say("warning: no Kraken-style report with the lineage found in the IMP3 folders (e.g. %s/Analysis/"
+                "taxonomy): plants, animals and eukaryotes are not recognised; use --exempt for them" % d0)
         exempt = [x.strip() for x in a.exempt.split(",") if x.strip()]
         rules = C.contaminants(gen, meta, batch=batch, conc=conc, group=group, kit=kit, habitat=a.habitat,
                                lineage=lin, exempt=exempt)
