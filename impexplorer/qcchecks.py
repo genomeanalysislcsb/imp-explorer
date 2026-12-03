@@ -145,22 +145,35 @@ def imp_dirs(release, imp_root=None):
     return out
 
 
-def lineage(release, genera, max_reports=60, dirs=None):
+def lineage(release, genera, max_reports=60, dirs=None, where=None, per_genus=3):
     """{genus: (domain, kingdom)} from the Kraken2 reports of the IMP3 sample folders of the release (until every
-    genus is found or max_reports were read); {} when the folders are not reachable"""
-    from .readers.imp3 import find
-    want, out, n = set(genera), {}, 0
+    genus is found or max_reports were read); then, for genera still without a lineage (rare ones such as plants or
+    eukaryotic microbes in a few samples), the reports of up to per_genus samples that have them (where: {genus:
+    [sample_id, ...]}); {} when the folders are not reachable"""
+    want, out, n, seen = set(genera), {}, 0, set()
     dirs = dirs if dirs is not None else imp_dirs(release)
+
+    def read(d):
+        for o in ("mt", "mg"):
+            p = kraken_report(d, o)
+            if p and p not in seen:
+                seen.add(p)
+                out.update(parse_kreport(p, want - set(out)))
+        return True
+
     for d in dirs.values():
         if not want - set(out) or n >= max_reports:
             break
-        if not os.path.isdir(d):
+        if os.path.isdir(d):
+            n += read(d)
+    for g in sorted(want - set(out)):
+        if g in out:
             continue
-        for o in ("mt", "mg"):
-            p = kraken_report(d, o)
-            if p:
-                n += 1
-                out.update(parse_kreport(p, want - set(out)))
+        for s in [s for s in (where or {}).get(g, []) if s in dirs][:per_genus]:
+            if g in out:
+                break
+            if os.path.isdir(dirs[s]):
+                read(dirs[s])
     return out
 
 
@@ -418,11 +431,15 @@ def _kruskal(values, labels):
 def contaminants(gen, meta, batch=None, conc=None, group=None, kit=None, habitat="gut", min_samples=5,
                  mt_min=1e-4, mg_min=1e-5, mg_share=0.10, detect=1e-4, prevalence=0.05, batch_q=0.01,
                  batch_eta=0.10, input_rho=-0.3, input_q=0.05, lineage=None, exempt=(), resident=1e-3,
-                 resident_n=2):
+                 resident_n=2, batch_v=None, confounded=0.5):
     """gen: {omic: samples x genus rel. abundance}; meta: samples table (index sample_id); batch / conc:
-    {omic: metadata column}; lineage: {genus: (domain, kingdom)}. -> DataFrame: omic, genus, rules and status
-    (every genus tested)"""
+    {omic: metadata column}; lineage: {genus: (domain, kingdom)}; batch_v: {batch column: Cramer's V with the
+    group}: a batch column with V >= confounded cannot separate batch from biology, so batch alone makes no suspect
+    there (the batch columns stay in the table; with the kit list it is still a contaminant). With a lineage for
+    some genera, a genus without one is never a strong rna_no_dna contaminant (could be a eukaryote): suspect.
+    -> DataFrame: omic, genus, rules and status (every genus tested)"""
     batch, conc, lineage, exempt = batch or {}, conc or {}, lineage or {}, set(exempt or ())
+    batch_v = batch_v or {}
     kit = (kit if kit is not None else kit_list()) - NATIVE.get(habitat, set())
     rows = []
     for o, M in gen.items():
@@ -496,21 +513,29 @@ def contaminants(gen, meta, batch=None, conc=None, group=None, kit=None, habitat
         G = gen.get("mg")
         R["mg_resident"] = [int((G[g] >= resident).sum()) if G is not None and g in G.columns else 0
                             for g in R.index]
+        v = batch_v.get(bc) if bc else None
+        conf = v is not None and v >= confounded
         data_rule = R["batch"] | R["low_input"]
-        euk = R["domain"] == "Eukaryota"
+        suspect_rule = (R["low_input"] | (R["batch"] & R["kit_list"])) if conf else data_rule
+        unknown = pd.Series(bool(lineage), index=R.index) & (R["domain"] == "")
+        euk = (R["domain"] == "Eukaryota") | unknown
         res = R["mg_resident"] >= resident_n
         strong_rna = R["rna_no_dna"] & ~euk & ~res if o == "mt" else False
         cont = (R["kit_list"] & data_rule) | strong_rna
         weak_rna = R["rna_no_dna"] & (euk | res) if o == "mt" else False
-        R["status"] = np.where(cont, "contaminant", np.where(data_rule | weak_rna, "suspect", ""))
+        R["status"] = np.where(cont, "contaminant", np.where(suspect_rule | weak_rna, "suspect", ""))
         nonmic = R["kingdom"].isin(NON_MICROBIAL_KINGDOMS)
         R.loc[nonmic, "status"] = "non_microbial"
         R.loc[[g in exempt for g in R.index], "status"] = "exempt"
         why = []
         for g, r in R.iterrows():
             w = [n for n in ("rna_no_dna", "batch", "low_input", "kit_list") if r[n]]
+            if r["batch"] and conf:
+                w[w.index("batch")] = "batch (confounded with the group, V %.2f: no flag alone)" % v
             if r["rna_no_dna"] and r["domain"] == "Eukaryota":
                 w.append("eukaryote")
+            elif r["rna_no_dna"] and lineage and not r["domain"]:
+                w.append("lineage unknown")
             if r["rna_no_dna"] and r["mg_resident"] >= resident_n:
                 w.append("gut resident (cross-talk?)")
             why.append(", ".join(w))

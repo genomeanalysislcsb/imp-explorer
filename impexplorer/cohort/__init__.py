@@ -145,13 +145,14 @@ def write_release(release, designs):
             df = res.get(name)
             if isinstance(df, pd.DataFrame) and len(df):
                 d = df.copy()
-                for c in d.columns:
-                    if d[c].dtype == object:
-                        d[c] = d[c].astype(str)
                 d["group_col"] = col
                 parts.append(d)
         if parts:
-            write_table(pd.concat(parts, ignore_index=True), release, tab)
+            d = pd.concat(parts, ignore_index=True)   # types after the concat: a column numeric in one design
+            for c in d.columns:                       # and object in another must become one type (ArrowInvalid)
+                if d[c].dtype == object:
+                    d[c] = d[c].astype(str)
+            write_table(d, release, tab)
     m = read_manifest(release)
     m["cohort"] = designs[0][2]
     if len(designs) > 1:

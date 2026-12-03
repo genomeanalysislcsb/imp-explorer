@@ -280,7 +280,14 @@ def run_checks(a):
             if not C.sourmash_available():
                 say("warning: --sourmash: sourmash not found (micromamba install -c bioconda sourmash); skipped")
             else:
-                ident, sm = C.confirm_identity(ident, dirs, a.sourmash_dir or os.path.join(a.data, "qc_sourmash"),
+                smd = a.sourmash_dir
+                if not smd:
+                    old = os.path.join(a.data, "qc_sourmash")
+                    smd = old if os.path.isdir(old) else os.path.abspath(a.data).rstrip(os.sep) + ".qc_sourmash"
+                    if smd == old:
+                        say("sourmash: sketches in %s (inside the release; move them to %s.qc_sourmash to keep "
+                            "the release small)" % (old, os.path.abspath(a.data).rstrip(os.sep)))
+                ident, sm = C.confirm_identity(ident, dirs, smd,
                                                a.sourmash_k, a.sourmash_scaled, a.threads, a.sourmash_controls,
                                                log=say)
                 done["sourmash"] = sm
@@ -327,17 +334,32 @@ def run_checks(a):
     if gen:
         kit = C.kit_list(a.kit_list) if a.kit_list else None
         tested = set().union(*[set(M.columns[(M >= 1e-4).sum(axis=0) >= 5]) for M in gen.values()])
-        lin = C.lineage(a.data, sorted(tested), dirs=dirs)
+        where = {}
+        for M in gen.values():
+            for g in tested & set(M.columns):
+                where.setdefault(g, []).extend(x for x in M.index[M[g] >= 1e-4].astype(str) if x not in where.get(g, []))
+        lin = C.lineage(a.data, sorted(tested), dirs=dirs, where=where)
         if lin:
+            miss = sorted(tested - set(lin))
             say("lineage of %d genera from the Kraken2 reports (plants and animals left out of the contaminant "
-                "rules)" % len(lin))
+                "rules)%s" % (len(lin), "; none found for %d: %s%s" % (len(miss), ", ".join(miss[:10]),
+                                                                       " ..." if len(miss) > 10 else "")
+                              if miss else ""))
         else:
             d0 = next((d for d in dirs.values() if os.path.isdir(d)), "")
             say("warning: no Kraken-style report with the lineage found in the IMP3 folders (e.g. %s/Analysis/"
                 "taxonomy): plants, animals and eukaryotes are not recognised; use --exempt for them" % d0)
         exempt = [x.strip() for x in a.exempt.split(",") if x.strip()]
+        bv = {}
+        if group:
+            cf = C.confounding(meta, group, list(batch.values()))
+            bv = dict(zip(cf["batch"], cf["cramers_v"]))
+            for c, v in bv.items():
+                if v >= 0.5:
+                    say("batch %s is confounded with %s (Cramer's V %.2f): batch alone makes no contaminant "
+                        "suspect" % (c, group, v))
         rules = C.contaminants(gen, meta, batch=batch, conc=conc, group=group, kit=kit, habitat=a.habitat,
-                               lineage=lin, exempt=exempt)
+                               lineage=lin, exempt=exempt, batch_v=bv)
         write_table(rules, a.data, "qc_contaminant_rules", a.format)
         load = C.contaminant_load(gen, rules)
         write_table(load, a.data, "qc_contaminant_load", a.format)
@@ -399,7 +421,8 @@ def main(argv=None):
                    "Kraken2 reports and --sourmash  [recorded by export, else the release's parent folder]")
     g.add_argument("--sourmash", action="store_true", help="confirm the flagged mt libraries with k-mer sketches of "
                    "the preprocessed reads (needs sourmash and the IMP3 sample folders)")
-    g.add_argument("--sourmash-dir", default="", help="folder for the sketches (reused)  [<release>/qc_sourmash]")
+    g.add_argument("--sourmash-dir", default="", help="folder for the sketches (reused)  [<release>.qc_sourmash next to the release; an existing "
+                   "<release>/qc_sourmash is still used]")
     g.add_argument("--sourmash-k", type=int, default=31, help="k-mer size  [31]")
     g.add_argument("--sourmash-scaled", type=int, default=1000, help="sketch scaled  [1000]")
     g.add_argument("--sourmash-controls", type=int, default=5, help="unflagged samples sketched for comparison  [5]")

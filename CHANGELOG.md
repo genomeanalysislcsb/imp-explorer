@@ -2,6 +2,12 @@
 
 ## unreleased
 
+- QC fixes from the COVALUX comparison (Amar Cosic): the lineage of rare genera (plants, eukaryotic microbes in a
+  few samples) is read from the reports of samples that have them, and a genus still without a lineage is a suspect,
+  not a contaminant, by `rna_no_dna`; `batch` alone makes no suspect when the batch column is confounded with the
+  group (V ≥ 0.5); sourmash sketches next to the release (`<release>.qc_sourmash`), not inside it; `environment.yml`
+  has the bioconda channel (sourmash); `cohort` release tables convert types after joining the designs (ArrowInvalid
+  with a column numeric in one design and object in another). Docs: sample / participant ids in QC reasons.
 - `imp-explorer fraction`: remap mapping share also from older IMP3 runs without flagstat (featureCounts CDS
   summaries in `remapping/annotation/`). `map_low` needs a drop of at least 0.05 below the median besides z ≤ −3.5
   (tight distributions such as mt at ~0.97 flagged 0.94).

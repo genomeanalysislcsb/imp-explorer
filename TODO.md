@@ -23,6 +23,10 @@ Open points that are known but not scheduled. Remove an item when it is done (th
   picking samples (table, lasso on the PCoA), quick statistics per layer (alpha, PCoA + PERMANOVA, Wilcoxon /
   Kruskal-Wallis with BH, volcano, boxplots), and save the selection as a group column in an overlay table next to
   the release (sample id + column), so it appears in the group selectors and can be run with `cohort --group-col`.
+- **Block per group column** (Amar, COVALUX): `--block` per design (e.g. `design_LC:site,design_age:`), so each
+  group column can have its own block, as the group columns already have their own reference.
+- **Count tables once per release**: the cohort count / relative abundance matrices are written per design; they
+  depend only on the samples and filters, so write them once per release (and per design only the sample subset).
 - **Longitudinal designs** (COVALUX): participant and time columns declared once, trajectories per participant and
   change from baseline in the app, paired tests, PERMANOVA with participant strata, participant effect in the models.
 

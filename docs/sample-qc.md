@@ -126,7 +126,8 @@ calibrated on the controls of the same release rather than on a fixed ratio. In 
 
 A strong check the reads do not confirm becomes WARN instead of FAIL; the reasons in `sample_qc` carry both
 containments. The log also gives the median own and cross-person containment of the controls. Sketches are kept in
-`<release>/qc_sourmash` (`--sourmash-dir`) and reused while newer than the reads, so a second run is fast. Without
+`<release>.qc_sourmash` next to the release (`--sourmash-dir`; they can be ~10x the release, so they are not part
+of it; an existing `<release>/qc_sourmash` is still used, move it out before copying the release) and reused while newer than the reads, so a second run is fast. Without
 sourmash installed the option is skipped with a warning.
 
 ### Identity of the further libraries
@@ -159,7 +160,10 @@ Studies without extraction or library blanks find contaminant genera from the da
 Before the rules each genus gets its lineage (domain, kingdom) from the Kraken2 reports in the IMP3 folders of
 the samples (`imp_dir`, so run `qc` where those folders are reachable). Plants and animals (Viridiplantae,
 Metazoa) are left out (status `non_microbial`): dietary RNA such as *Cucumis* is not a reagent contaminant.
-Without reachable reports the lineage is unknown and the log says so; `--exempt` covers such genera.
+Rare genera (a plant or protist in a few samples) are looked up in the reports of the samples that have them; the
+log names genera still without a lineage. Without reachable reports the lineage is unknown and the log says so;
+`--exempt` covers such genera. When some genera have a lineage, a genus without one is never a contaminant by
+`rna_no_dna` alone (it could be a eukaryote): it is a suspect with the reason `lineage unknown`.
 
 A genus is a **contaminant** in mt with `rna_no_dna` alone or with `kit_list` + one data rule (`batch`,
 `low_input`); in mg with `kit_list` + one data rule. It is only a **suspect** (kept, for a sensitivity analysis)
@@ -169,7 +173,15 @@ with a data rule without the kit list, or with `rna_no_dna` when it is
   DNA, so the rule does not separate them from reagents; or
 - a gut resident of other samples (mg ≥ 1e-3 in ≥ 2 samples, column `mg_resident`): RNA without DNA in the other
   samples then points to cross-talk between libraries (e.g. index hopping from the carriers), not to a reagent;
-  removing the genus would remove it from its carriers too. Tables `qc_contaminant_rules` (every tested genus with every rule) and
+  removing the genus would remove it from its carriers too.
+
+When the batch column is confounded with the group (Cramér's V ≥ 0.5, as in `qc_confounding`), a batch effect
+cannot be told from biology even within the groups, so `batch` alone makes no suspect there (a common gut taxon
+such as *Adlercreutzia* on group-sorted plates); with the kit list it still makes a contaminant. The rules column
+says `batch (confounded with the group, V …: no flag alone)`.
+
+The `reason` texts of `qc_identity`, `qc_identity_libraries` and `sample_qc` name the other sample and participant
+(e.g. `most similar mg: P07_V1`). Keep that in mind before sharing these tables outside the study. Tables `qc_contaminant_rules` (every tested genus with every rule) and
 `qc_contaminant_load` (share of each sample's genus profile in contaminant genera). The cohort analysis removes the
 contaminant genera, and their species, from the Kraken2 layers of their omic (`--contaminants auto`, the default
 when the table exists).

@@ -1788,3 +1788,63 @@ def test_fraction_remap_mapping_featurecounts(tmp_path):
     r = r.set_index("metric")["value"]
     assert abs(r["mapped_fraction"] - (1 - 240 / 1000)) < 1e-9 and r["featurecounts:alignments"] == 1000
 
+
+
+def test_contaminants_confounded_batch_and_unknown_lineage():
+    """batch alone gives no suspect when the batch column is confounded with the group (Cramer's V >= 0.5); a
+    rna_no_dna genus without a lineage (others have one) is a suspect, not a contaminant (could be a eukaryote)"""
+    import numpy as np
+    from impexplorer import qcchecks
+    rng = np.random.default_rng(1)
+    ids = ["S%02d" % i for i in range(40)]
+    meta = pd.DataFrame({"group": ["A"] * 20 + ["B"] * 20,
+                         "plate": (["p1"] * 15 + ["p2"] * 5) + (["p1"] * 5 + ["p2"] * 15)}, index=ids)
+    mt = pd.DataFrame(rng.uniform(0.01, 0.02, (40, 3)), index=ids, columns=["Bacteroides", "Adlercreutzia", "Histomonas"])
+    mt["Adlercreutzia"] = np.where(meta["plate"] == "p1", 0.05, 0.001) * rng.uniform(0.8, 1.2, 40)
+    mg = mt.copy()
+    mg["Histomonas"] = 0.0
+    gen = {"mt": mt, "mg": mg}
+    lin = {"Bacteroides": ("Bacteria", ""), "Adlercreutzia": ("Bacteria", "")}
+    v = qcchecks.confounding(meta, "group", ["plate"]).set_index("batch")["cramers_v"]["plate"]
+    assert v >= 0.5
+    kw = dict(batch={"mt": "plate"}, group="group", kit=set(), lineage=lin)
+    r0 = qcchecks.contaminants(gen, meta, **kw).query("omic == 'mt'").set_index("genus")
+    r1 = qcchecks.contaminants(gen, meta, batch_v={"plate": v}, **kw).query("omic == 'mt'").set_index("genus")
+    assert r0.loc["Adlercreutzia", "batch"] and r0.loc["Adlercreutzia", "status"] == "suspect"
+    assert r1.loc["Adlercreutzia", "status"] == "" and "confounded" in r1.loc["Adlercreutzia", "rules"]
+    assert r1.loc["Histomonas", "rna_no_dna"] and r1.loc["Histomonas", "status"] == "suspect"
+    assert "lineage unknown" in r1.loc["Histomonas", "rules"]
+    lin2 = {**lin, "Histomonas": ("Bacteria", "")}
+    r2 = qcchecks.contaminants(gen, meta, batch_v={"plate": v}, **{**kw, "lineage": lin2}).set_index("genus")
+    assert r2.loc["Histomonas", "status"] == "contaminant"
+
+
+def test_lineage_targeted_reports(tmp_path):
+    """a rare genus (a plant in two samples) not in the first reports: its lineage is read from a sample that has it"""
+    from impexplorer import qcchecks
+    dirs = {}
+    for i in range(5):
+        d = tmp_path / ("S%d" % i) / "Analysis" / "taxonomy" / "kraken"
+        d.mkdir(parents=True)
+        lines = [(0, "R", "root"), (1, "D", "Bacteria"), (4, "G", "Megamonas")]
+        if i == 4:
+            lines += [(1, "D", "Eukaryota"), (2, "K", "Viridiplantae"), (5, "G", "Oryza")]
+        (d / "mt.kraken.report").write_text("".join("0.1\t10\t1\t%s\t1\t%s%s\n" % (r, "  " * k, n)
+                                                    for k, r, n in lines))
+        dirs["S%d" % i] = str(tmp_path / ("S%d" % i))
+    assert "Oryza" not in qcchecks.lineage("", ["Megamonas", "Oryza"], max_reports=1, dirs=dirs)
+    got = qcchecks.lineage("", ["Megamonas", "Oryza"], max_reports=1, dirs=dirs, where={"Oryza": ["S4"]})
+    assert got["Oryza"] == ("Eukaryota", "Viridiplantae") and got["Megamonas"][0] == "Bacteria"
+
+
+def test_write_release_mixed_types(tmp_path):
+    """cohort tables of two designs where a column is numeric in one and object in the other (n_a): one type"""
+    from impexplorer.cohort import write_release, RELEASE_TABLES
+    from impexplorer.release import read_table
+    os.makedirs(tmp_path / "rel")
+    name, tab = next(iter(RELEASE_TABLES.items()))
+    a = pd.DataFrame({"feature": ["x", "y"], "n_a": [3, 4]})
+    b = pd.DataFrame({"feature": ["x", "y"], "n_a": [None, "5"]})
+    write_release(str(tmp_path / "rel"), [("g2", {name: a}, {}), ("g4", {name: b}, {})])
+    t = read_table(str(tmp_path / "rel"), tab)
+    assert len(t) == 4 and set(t["group_col"]) == {"g2", "g4"}
