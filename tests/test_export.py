@@ -1582,3 +1582,23 @@ def test_qc_identity_sourmash(tmp_path):
     # without sourmash installed the option is skipped, not an error
     if not qcchecks.sourmash_available():
         assert sampleqc.main(["--data", out, "--sourmash", "--format", "tsv"]) == 0
+
+
+def test_qc_relative_imp_dirs(tmp_path):
+    """releases exported with relative imp_dir (export --paths relative): qc finds the IMP3 folders with --imp-root,
+    the root recorded in the manifest, or next to the release"""
+    import json
+    from impexplorer import qcchecks
+    from impexplorer.release import write_table
+    out = make_qc_release(str(tmp_path / "rel"))
+    smp = read_table(out, "samples")
+    root = os.path.join(out, "imp")
+    smp["imp_dir"] = [os.path.relpath(p, root) for p in smp["imp_dir"]]
+    write_table(smp, out, "samples", "tsv")
+    d = qcchecks.imp_dirs(out, root)
+    assert os.path.isdir(d["P00_V1"]) and qcchecks.lineage(out, ["Candida"], dirs=d) == {
+        "Candida": ("Eukaryota", "Fungi")}
+    assert not os.path.isdir(qcchecks.imp_dirs(out)["P00_V1"])          # parent of the release: not there
+    with open(os.path.join(out, "manifest.json"), "w") as fh:
+        json.dump({"sources": {"imp_root": root}}, fh)
+    assert os.path.isdir(qcchecks.imp_dirs(out)["P00_V1"])

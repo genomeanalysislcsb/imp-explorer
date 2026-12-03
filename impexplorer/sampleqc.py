@@ -246,6 +246,13 @@ def run_checks(a):
         say("warning: group column %s not in the samples table: no balance or confounding check" % a.group)
     part = a.participant if a.participant in meta.columns else ""
     pmap = {k: v for k, v in meta[part].items() if pd.notna(v)} if part else None
+    dirs = C.imp_dirs(a.data, a.imp_root)
+    reach = sum(os.path.isdir(d) for d in dirs.values())
+    if dirs and not reach:
+        say("warning: none of the %d IMP3 folders found (e.g. %s): give --imp-root, the folder the release was "
+            "exported from (Kraken2 lineage and --sourmash need them)" % (len(dirs), next(iter(dirs.values()))))
+    elif dirs and reach < len(dirs):
+        say("warning: %d of %d IMP3 folders not found" % (len(dirs) - reach, len(dirs)))
     done = {"group": group, "participant": part, "batch": batch, "conc": conc, "habitat": a.habitat}
     ident = None
     sp = C.profiles(a.data, "species")
@@ -256,7 +263,6 @@ def run_checks(a):
             if not C.sourmash_available():
                 say("warning: --sourmash: sourmash not found (micromamba install -c bioconda sourmash); skipped")
             else:
-                dirs = dict(zip(meta.index, meta["imp_dir"])) if "imp_dir" in meta.columns else {}
                 ident, sm = C.confirm_identity(ident, dirs, a.sourmash_dir or os.path.join(a.data, "qc_sourmash"),
                                                a.sourmash_k, a.sourmash_scaled, a.threads, a.sourmash_controls,
                                                log=say)
@@ -285,7 +291,7 @@ def run_checks(a):
     if gen:
         kit = C.kit_list(a.kit_list) if a.kit_list else None
         tested = set().union(*[set(M.columns[(M >= 1e-4).sum(axis=0) >= 5]) for M in gen.values()])
-        lin = C.lineage(a.data, sorted(tested))
+        lin = C.lineage(a.data, sorted(tested), dirs=dirs)
         if lin:
             say("lineage of %d genera from the Kraken2 reports (plants and animals left out of the contaminant "
                 "rules)" % len(lin))
@@ -352,6 +358,8 @@ def main(argv=None):
                    help="identity check: mt libraries below this many trimmed read pairs are not assessed  [5e6]")
     g.add_argument("--identity-min-rel", type=float, default=1e-4,
                    help="identity check: a species counts as present from this relative abundance  [1e-4]")
+    g.add_argument("--imp-root", default="", help="base of relative imp_dir paths (the --imp-root of export) for the "
+                   "Kraken2 reports and --sourmash  [recorded by export, else the release's parent folder]")
     g.add_argument("--sourmash", action="store_true", help="confirm the flagged mt libraries with k-mer sketches of "
                    "the preprocessed reads (needs sourmash and the IMP3 sample folders)")
     g.add_argument("--sourmash-dir", default="", help="folder for the sketches (reused)  [<release>/qc_sourmash]")

@@ -17,6 +17,8 @@
 - qc `--sourmash` (optional): the flagged mt libraries are checked with k-mer sketches of the preprocessed reads
   (containment of the mt in its own and in the matched mg, unflagged controls for scale); `sm_own`, `sm_other`,
   `sm_verdict` in `qc_identity`; a strong check the reads do not confirm becomes WARN.
+- qc `--imp-root` for releases with relative `imp_dir` (the default of export); export records the root in the
+  manifest (`sources.imp_root`), which qc uses when the option is not given.
 
 - cohort: **read processing** section in the report (every sample, flags not applied): read pairs after trimming and
   after all filters, share of the trimmed reads removed per filter (`mg_host_fraction` / `mt_host_fraction`: human

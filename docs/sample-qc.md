@@ -76,6 +76,7 @@ imp-explorer qc --data release_v0.4 --group-col cohort --participant subject \
 | `--conc layer=column,...` | contaminant rule *low input* (DNA / RNA concentration of the extract) |
 | `--habitat gut\|oral\|none` | kit-list genera native to the habitat are not contaminants (gut: *Escherichia*, *Enterobacter*, *Streptococcus*; oral: *Streptococcus*, *Kingella*, *Abiotrophia*, *Corynebacterium*) |
 | `--kit-list FILE` | replaces the kit-contaminant list (first column: genus) |
+| `--imp-root DIR` | base of relative `imp_dir` paths (the `--imp-root` of `export`), for the Kraken2 reports and `--sourmash`; releases exported from now on record it in the manifest |
 | `--exempt genus,...` | genera never called contaminants (e.g. dietary organisms, known residents) |
 
 ### MG-MT identity

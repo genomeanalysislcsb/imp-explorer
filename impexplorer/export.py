@@ -193,7 +193,9 @@ def main(argv=None):
         written[k] = (df, write_table(df, a.out, k, a.format))
     m = write_manifest(a.out, written, a.study, {"pipeline": "IMP3", "function_dbs": list(dbs),
                                                      "kraken_db": a.kraken_db or "IMP3 output",
-                                                     "contig_taxonomy": a.contig_taxonomy},
+                                                     "contig_taxonomy": a.contig_taxonomy,
+                                                     "imp_root": os.path.abspath(root) if root and a.paths == "relative"
+                                                     else ""},
                        {"failed_samples": errors, "metadata_without_output": unmatched_md})
     print("[export] %s: %s" % (a.out, ", ".join("%s %d" % (k, v["rows"]) for k, v in m["tables"].items())),
           file=sys.stderr)

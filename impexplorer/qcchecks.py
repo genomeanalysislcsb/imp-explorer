@@ -124,15 +124,31 @@ def parse_kreport(path, genera):
     return out
 
 
-def lineage(release, genera, max_reports=60):
+def imp_dirs(release, imp_root=None):
+    """{sample_id: IMP3 folder} of a release; relative imp_dir paths are taken from imp_root, else from the root
+    export recorded in the manifest (exports from imp-explorer 0.5 on), else from the release's parent folder"""
+    from .release import read_manifest
+    smp = read_table(release, "samples")
+    if "imp_dir" not in smp.columns:
+        return {}
+    root = imp_root or read_manifest(release).get("sources", {}).get("imp_root") or ""
+    out = {}
+    for sid, p in zip(smp["sample_id"].astype(str), smp["imp_dir"]):
+        if p is None or (isinstance(p, float) and p != p) or not str(p).strip():
+            continue
+        p = str(p)
+        out[sid] = p if os.path.isabs(p) else os.path.join(root, p) if root else \
+            os.path.join(os.path.dirname(os.path.abspath(release)), p)
+    return out
+
+
+def lineage(release, genera, max_reports=60, dirs=None):
     """{genus: (domain, kingdom)} from the Kraken2 reports of the IMP3 sample folders of the release (until every
     genus is found or max_reports were read); {} when the folders are not reachable"""
     from .readers.imp3 import find
     want, out, n = set(genera), {}, 0
-    smp = read_table(release, "samples")
-    if "imp_dir" not in smp.columns:
-        return out
-    for d in smp["imp_dir"].dropna().astype(str):
+    dirs = dirs if dirs is not None else imp_dirs(release)
+    for d in dirs.values():
         if not want - set(out) or n >= max_reports:
             break
         if not os.path.isdir(d):
