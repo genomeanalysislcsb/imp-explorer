@@ -340,7 +340,8 @@ LIB_COLS = ["library", "rank", "sample_id", "participant", "taxa", "shared_taxa"
             "map_low"]
 
 
-def library_identity(release, participant=None, min_rel=1e-4, strong=-1.5, map_low_z=-3.5, min_shared=20):
+def library_identity(release, participant=None, min_rel=1e-4, strong=-1.5, map_low_z=-3.5, min_shared=20,
+                     map_min_drop=0.05):
     """Does each further library (extracellular mg / mt, sRNA-Int / sRNA-Ext) come from the person of its sample?
     Two signals per library:
       profile   the rarity-weighted shared-taxa score against every mg of the release, as for the mt (identity()):
@@ -348,7 +349,8 @@ def library_identity(release, participant=None, min_rel=1e-4, strong=-1.5, map_l
                 the mg taxonomy: with fewer than min_shared taxa in common with the mg the library is not assessable)
       mapping   share of the library's reads mapped to the assembly of its sample (mt, the ext remap, sRNA-IMP):
                 strains and contigs are personal, so a library of another person maps much worse; robust z of the
-                logit within the library type, map_low at z <= map_low_z
+                logit within the library type, map_low at z <= map_low_z and at least map_min_drop below the
+                median (a tight distribution, e.g. mt at 0.97, gives large z for small differences)
     -> one row per library and sample (mt: mapping only; its profile check is qc_identity)"""
     sp, gen = profiles(release, "species"), profiles(release, "genus")
     rows = []
@@ -383,7 +385,8 @@ def library_identity(release, participant=None, min_rel=1e-4, strong=-1.5, map_l
         out.loc[sel, "map_fraction"] = out.loc[sel, "sample_id"].map(v).values
         out.loc[sel, "map_median"] = float(np.nanmedian(v)) if v.notna().any() else np.nan
         out.loc[sel, "map_z"] = out.loc[sel, "sample_id"].map(z).values
-    out["map_low"] = pd.to_numeric(out["map_z"], errors="coerce") <= map_low_z
+    drop = pd.to_numeric(out["map_median"], errors="coerce") - pd.to_numeric(out["map_fraction"], errors="coerce")
+    out["map_low"] = (pd.to_numeric(out["map_z"], errors="coerce") <= map_low_z) & (drop >= map_min_drop)
     lowmsg = out["map_low"]
     out.loc[lowmsg, "reason"] = [("%s; " % r if r else "") + "reads map much worse to the own assembly (%.3f, median "
                                  "%.3f, z %.1f)" % (f, m, z) for r, f, m, z in

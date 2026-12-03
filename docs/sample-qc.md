@@ -138,7 +138,7 @@ The same question for the other libraries of a sample: extracellular metagenome 
 | signal | how | flag |
 |---|---|---|
 | profile | the rarity-weighted shared-taxa score of the MG-MT check against every mg: species for `mg_ext` / `mt_ext`, the taxa of the rRNA reads for sRNA (species, else genus); fewer than 20 taxa shared with the mg profiles (different taxonomies) → `not_assessable` | `check` → WARN, `strong_check` → FAIL (species profiles only; genus profiles give checks) |
-| mapping | share of the library's reads mapped to the assembly of its sample: mt (co-assembly), `mg_ext` / `mt_ext` (IMP3 remap onto the intracellular assembly, `remapping/Stats/<omic>/<omic>.flagstat.txt`, read by `imp-explorer fraction`), sRNA (`assembly_mapped_fraction` of sRNA-IMP). Strains and contigs are personal: a library of another person maps much worse. Robust z of the logit within the library type | `map_low` (z ≤ −3.5) → WARN |
+| mapping | share of the library's reads mapped to the assembly of its sample: mt (co-assembly), `mg_ext` / `mt_ext` (IMP3 remap onto the intracellular assembly, `remapping/Stats/<omic>/<omic>.flagstat.txt`, read by `imp-explorer fraction`; older IMP3 runs without flagstat: 1 − Unassigned_Unmapped / all alignments of the featureCounts CDS summaries in `remapping/annotation/`), sRNA (`assembly_mapped_fraction` of sRNA-IMP). Strains and contigs are personal: a library of another person maps much worse. Robust z of the logit within the library type | `map_low` (z ≤ −3.5 and at least 0.05 below the median) → WARN |
 
 The flags go to the layer of the library in `sample_qc` (`mg_ext`, `srna_int`, …). The mt has only the mapping row
 here (its profile check is `qc_identity`). Run it once on the final release, after all fractions and the sRNA

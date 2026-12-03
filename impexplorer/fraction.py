@@ -76,6 +76,26 @@ def rename(res, sample, suffix):
     return out
 
 
+def featurecounts_mapping(base, omic):
+    """older IMP3 remap runs (no flagstat): share of mapped alignments from the featureCounts summaries of the CDS
+    counting, remapping/annotation/<omic>.ID.CDS[.paired|.single]_counts.tsv.summary (paired + singletons summed):
+    1 - Unassigned_Unmapped / all alignments. Counts alignments, not reads; compared only within the library type."""
+    import glob
+    files = sorted(glob.glob(os.path.join(base, "remapping", "annotation", "%s.ID.CDS*counts.tsv.summary" % omic)))
+    tot = unm = 0.0
+    for f in files:
+        try:
+            t = pd.read_csv(f, sep="\t", index_col=0)
+        except Exception:
+            continue
+        n = t.apply(pd.to_numeric, errors="coerce").fillna(0).sum(axis=1)
+        tot += float(n.sum())
+        unm += float(n.get("Unassigned_Unmapped", 0))
+    if tot <= 0:
+        return None
+    return {"alignments": tot, "unmapped": unm, "mapped_fraction": 1 - unm / tot}
+
+
 def remap_mapping(base, sample, suffix):
     """share of the fraction's reads mapped to the main assembly (IMP3 remap: remapping/Stats/<omic>/<omic>.flagstat.txt)
     -> qc rows of omic <omic>_<suffix>_remap: flagstat:primary, flagstat:primary_mapped, mapped_fraction. A library
@@ -84,6 +104,11 @@ def remap_mapping(base, sample, suffix):
     for o in ("mg", "mt"):
         p = imp3.find(base, "remapping/Stats/%s/%s.flagstat.txt" % (o, o))
         if not p:
+            v = featurecounts_mapping(base, o)
+            if v:
+                om = "%s_%s_remap" % (o, suffix)
+                rows += [(sample, om, "featurecounts:" + k, x) for k, x in v.items() if k != "mapped_fraction"]
+                rows.append((sample, om, "mapped_fraction", v["mapped_fraction"]))
             continue
         txt = open(p, errors="replace").read()
         val = {}

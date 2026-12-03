@@ -1771,3 +1771,20 @@ def test_fraction_remap_mapping(tmp_path):
         "630 + 0 primary mapped (70.00% : N/A)\n")
     r = remap_mapping(str(tmp_path / "S01"), "S01", "ext").set_index("metric")["value"]
     assert abs(r["mapped_fraction"] - 0.7) < 1e-9 and r["flagstat:primary"] == 900
+
+
+def test_fraction_remap_mapping_featurecounts(tmp_path):
+    """older IMP3 remap runs without flagstat: featureCounts CDS summaries (paired + single) -> mapped_fraction"""
+    from impexplorer.fraction import remap_mapping
+    d = tmp_path / "S01" / "remapping" / "annotation"
+    d.mkdir(parents=True)
+    for kind, a, u, nf in (("paired", 600, 200, 100), ("single", 50, 40, 10)):
+        (d / ("mg.ID.CDS.%s_counts.tsv.summary" % kind)).write_text(
+            "Status\tmg.reads.%s.sorted.bam\nAssigned\t%d\nUnassigned_Unmapped\t%d\nUnassigned_NoFeatures\t%d\n"
+            "Unassigned_Ambiguity\t0\n" % (kind, a, u, nf))
+    (d / "mg.Name.CDS.paired_counts.tsv.summary").write_text("Status\tx\nAssigned\t1\nUnassigned_Unmapped\t999\n")
+    r = remap_mapping(str(tmp_path / "S01"), "S01", "ext")
+    assert set(r["omic"]) == {"mg_ext_remap"}
+    r = r.set_index("metric")["value"]
+    assert abs(r["mapped_fraction"] - (1 - 240 / 1000)) < 1e-9 and r["featurecounts:alignments"] == 1000
+

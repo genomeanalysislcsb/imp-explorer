@@ -2,6 +2,9 @@
 
 ## unreleased
 
+- `imp-explorer fraction`: remap mapping share also from older IMP3 runs without flagstat (featureCounts CDS
+  summaries in `remapping/annotation/`). `map_low` needs a drop of at least 0.05 below the median besides z ≤ −3.5
+  (tight distributions such as mt at ~0.97 flagged 0.94).
 - `imp-explorer fraction --remap-only` (e.g. mt_ext after mg_ext, same `--suffix`) no longer removes the bins of the
   earlier fraction run; bins are replaced only by a run that reads bins.
 - **Identity of the further libraries in `imp-explorer qc`**: extracellular mg / mt and sRNA-Int / sRNA-Ext libraries
