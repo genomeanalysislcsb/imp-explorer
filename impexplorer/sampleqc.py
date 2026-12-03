@@ -169,8 +169,16 @@ def build(release, flags=None, min_mg_pairs=1e6, min_mt_pairs=1e6, identity=None
         for _, r in identity.iterrows():
             sid = str(r["sample_id"])
             if sid in have["mt"] and r["category"] in ("check", "strong_check"):
-                put(sid, "mt", "FAIL" if r["category"] == "strong_check" else "WARN",
-                    "MG-MT identity %s: %s" % (r["category"].replace("_", " "), r["reason"]), "identity")
+                v = str(r.get("sm_verdict", "") or "")
+                v = "" if v == "nan" else v
+                lv = "FAIL" if r["category"] == "strong_check" and v != "not_confirmed" else "WARN"
+                why = "MG-MT identity %s: %s" % (r["category"].replace("_", " "), r["reason"])
+                if v in ("confirmed", "not_confirmed", "unclear"):
+                    why += "; reads (sourmash): %s, mt k-mers in own mg %.3f, in %s's mg %.3f" % (
+                        v.replace("_", " "), float(r["sm_own"]), r["other_best"], float(r["sm_other"]))
+                elif v:
+                    why += "; reads (sourmash): %s" % v.replace("_", " ")
+                put(sid, "mt", lv, why, "identity")
     # sRNA-IMP verdicts
     if _have(release, "srna_samples"):
         s = read_table(release, "srna_samples")
@@ -244,6 +252,25 @@ def run_checks(a):
     if "mg" in sp and "mt" in sp:
         ident = C.identity(sp["mg"], sp["mt"], pmap, C.qc_value(a.data, "mt", "trimmed:pairs"),
                            a.identity_min_pairs, a.identity_min_rel, a.identity_strong)
+        if a.sourmash:
+            if not C.sourmash_available():
+                say("warning: --sourmash: sourmash not found (micromamba install -c bioconda sourmash); skipped")
+            else:
+                dirs = dict(zip(meta.index, meta["imp_dir"])) if "imp_dir" in meta.columns else {}
+                ident, sm = C.confirm_identity(ident, dirs, a.sourmash_dir or os.path.join(a.data, "qc_sourmash"),
+                                               a.sourmash_k, a.sourmash_scaled, a.threads, a.sourmash_controls,
+                                               log=say)
+                done["sourmash"] = sm
+                for _, r in ident[ident["sm_verdict"] != ""].iterrows():
+                    say("sourmash: %s -> %s: %s (mt k-mers in own mg %s, in %s's mg %s)" % (
+                        r["sample_id"], r["other_best"], r["sm_verdict"],
+                        "%.3f" % r["sm_own"] if pd.notna(r["sm_own"]) else "–", r["other_best"],
+                        "%.3f" % r["sm_other"] if pd.notna(r["sm_other"]) else "–"))
+                if sm.get("control_own_median") is not None:
+                    say("sourmash controls (%d unflagged samples): own %.3f, other person %s (median containment)"
+                        % (len(sm["controls"]), sm["control_own_median"],
+                           "%.3f" % sm["control_cross_median"] if sm.get("control_cross_median") is not None
+                           else "–"))
         write_table(ident, a.data, "qc_identity", a.format)
         n = ident["category"].value_counts()
         ok = int(n.get("own_sample", 0) + n.get("own_participant", 0))
@@ -257,14 +284,28 @@ def run_checks(a):
     gen = C.profiles(a.data, "genus")
     if gen:
         kit = C.kit_list(a.kit_list) if a.kit_list else None
-        rules = C.contaminants(gen, meta, batch=batch, conc=conc, group=group, kit=kit, habitat=a.habitat)
+        tested = set().union(*[set(M.columns[(M >= 1e-4).sum(axis=0) >= 5]) for M in gen.values()])
+        lin = C.lineage(a.data, sorted(tested))
+        if lin:
+            say("lineage of %d genera from the Kraken2 reports (plants and animals left out of the contaminant "
+                "rules)" % len(lin))
+        else:
+            say("warning: no Kraken2 reports reachable (imp_dir of the samples): plants, animals and eukaryotes "
+                "are not recognised; use --exempt for them")
+        exempt = [x.strip() for x in a.exempt.split(",") if x.strip()]
+        rules = C.contaminants(gen, meta, batch=batch, conc=conc, group=group, kit=kit, habitat=a.habitat,
+                               lineage=lin, exempt=exempt)
         write_table(rules, a.data, "qc_contaminant_rules", a.format)
         load = C.contaminant_load(gen, rules)
         write_table(load, a.data, "qc_contaminant_load", a.format)
         for o, x in rules.groupby("omic"):
             c = sorted(x.loc[x["status"] == "contaminant", "genus"])
             su = sorted(x.loc[x["status"] == "suspect", "genus"])
-            say("contaminants %s: %s; suspects: %s" % (o, ", ".join(c) or "none", ", ".join(su) or "none"))
+            nm = sorted(x.loc[x["status"] == "non_microbial", "genus"])
+            ex = sorted(x.loc[x["status"] == "exempt", "genus"])
+            say("contaminants %s: %s; suspects: %s%s" % (o, ", ".join(c) or "none", ", ".join(su) or "none",
+                                                        "; not microbial (left out): %s" % ", ".join(nm[:12])
+                                                        if nm else "") + ("; exempt: %s" % ", ".join(ex) if ex else ""))
             done.setdefault("contaminants", {})[o] = c
     metrics = C.sample_metrics(a.data, ident, load)
     if group:
@@ -304,11 +345,20 @@ def main(argv=None):
                    "(contaminant rule 'low_input')")
     g.add_argument("--habitat", default="gut", choices=("gut", "oral", "none"),
                    help="genera of the kit list native to the habitat are not kit contaminants  [gut]")
+    g.add_argument("--exempt", default="", help="genera never called contaminants, comma-separated "
+                   "(e.g. dietary or known residents)")
     g.add_argument("--kit-list", default="", help="TSV, first column genus: replaces the Salter et al. 2014 list")
     g.add_argument("--identity-min-pairs", type=float, default=5e6,
                    help="identity check: mt libraries below this many trimmed read pairs are not assessed  [5e6]")
     g.add_argument("--identity-min-rel", type=float, default=1e-4,
                    help="identity check: a species counts as present from this relative abundance  [1e-4]")
+    g.add_argument("--sourmash", action="store_true", help="confirm the flagged mt libraries with k-mer sketches of "
+                   "the preprocessed reads (needs sourmash and the IMP3 sample folders)")
+    g.add_argument("--sourmash-dir", default="", help="folder for the sketches (reused)  [<release>/qc_sourmash]")
+    g.add_argument("--sourmash-k", type=int, default=31, help="k-mer size  [31]")
+    g.add_argument("--sourmash-scaled", type=int, default=1000, help="sketch scaled  [1000]")
+    g.add_argument("--sourmash-controls", type=int, default=5, help="unflagged samples sketched for comparison  [5]")
+    g.add_argument("--threads", type=int, default=4, help="parallel sketches  [4]")
     g.add_argument("--identity-strong", type=float, default=-1.5,
                    help="identity check: margin at or below which a check is strong (FAIL)  [-1.5]")
     ap.add_argument("--format", default="auto", choices=("auto", "parquet", "tsv"))

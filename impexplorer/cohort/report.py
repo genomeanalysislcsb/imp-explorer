@@ -53,6 +53,15 @@ EXPLAIN = {
         "the earlier rule (bwa_any) it includes falsely removed microbial pairs of short-insert libraries. Samples "
         "above the host or rRNA limits or below the mapping limit get WARN (QC page, cohort_qc table, qc_level / "
         "qc_reasons in cohort.sample_qc_metrics.tsv).",
+    "checks":
+        "Study checks of 'imp-explorer qc' (run before this analysis). MG-MT identity: for each metatranscriptome the "
+        "most similar metagenome of the release by rarity-weighted shared species, z-standardised per metagenome; "
+        "points above the diagonal look more like another person (check = WARN, strong check = FAIL of the mt layer). "
+        "Contaminant genera found from the data without blanks (mt RNA without DNA in the same samples; kit list + "
+        "library batch or low input); plants and animals are left out first, eukaryotic microbes and genera living "
+        "in the gut of other samples are only suspects. Contaminants are removed from the Kraken2 layers of their "
+        "omic before the statistics (--contaminants auto). QC balance: each QC metric compared between the groups. "
+        "Group vs batch: Cramer's V; V >= 0.5 means group and batch effects cannot be told apart.",
     "alpha":
         "Within-sample diversity: Shannon index and richness (taxa with reads) of the read-based profiles. Richness "
         "depends on sequencing depth; compare it with the depth panels of the QC page.",
@@ -248,6 +257,65 @@ class Report:
         fl = fl[rule][["sample_id", "group", "block", "level", "excluded", "reasons"]]
         items.append(("table", "Samples flagged by the read-processing rules (%d)" % len(fl), fl))
         self.add("reads", "Read processing", *items)
+
+    def s_checks(self):
+        from ..release import read_table, table_path
+        rel = self.C.release
+        have = {n for n in ("qc_identity", "qc_contaminant_rules", "qc_balance", "qc_confounding")
+                if table_path(rel, n)}
+        if not have:
+            return
+        items = []
+        if "qc_identity" in have:
+            t = read_table(rel, "qc_identity")
+            n = t["category"].value_counts()
+            tested = len(t) - int(n.get("not_assessable", 0))
+            ok = int(n.get("own_sample", 0) + n.get("own_participant", 0))
+            items.append(("text", "MG-MT identity: the own metagenome is the most similar for %d of %d assessable "
+                                  "metatranscriptomes (%s)." % (ok, tested, ", ".join(
+                                      "%s %d" % (c, int(n.get(c, 0))) for c in
+                                      ("own_sample", "own_participant", "check", "strong_check", "not_assessable")))))
+            a = t[t["category"] != "not_assessable"]
+            if len(a):
+                fig, ax = plt.subplots(figsize=(5.2, 4.2))
+                col = {"own_sample": "#4c78a8", "own_participant": "#72b7b2", "check": "#f58518",
+                       "strong_check": "#e45756"}
+                for c, x in a.groupby("category"):
+                    ax.scatter(x["own_z"], x["other_z"], s=14, color=col.get(c, "#999"), label="%s (%d)" % (c, len(x)),
+                               alpha=0.85, edgecolor="white", linewidth=0.4)
+                lo = float(min(a["own_z"].min(), a["other_z"].min()))
+                hi = float(max(a["own_z"].max(), a["other_z"].max()))
+                ax.plot([lo, hi], [lo, hi], ls="--", lw=0.8, color="#888")
+                ax.set_xlabel("similarity to the own metagenome (z)")
+                ax.set_ylabel("best other metagenome (z)")
+                ax.legend(frameon=False, fontsize=7)
+                fig.tight_layout()
+                items.append(("fig", fig))
+            fl = t[t["category"].isin(["check", "strong_check"])]
+            if len(fl):
+                items.append(("table", "Metatranscriptomes to check (%d)" % len(fl),
+                              fl[[c for c in ("sample_id", "category", "margin", "own_z", "other_best", "other_z",
+                                              "mt_species", "sm_verdict", "sm_own", "sm_other") if c in fl.columns]]))
+        if "qc_contaminant_rules" in have:
+            r = read_table(rel, "qc_contaminant_rules")
+            r = r[r["status"].isin(["contaminant", "suspect", "exempt"])]
+            removed = getattr(self.C, "contaminants_removed", {}) or {}
+            items.append(("text", "Contaminant genera removed from the Kraken2 layers: %s." % (
+                "; ".join("%s: %s" % (k, ", ".join(v)) for k, v in sorted(removed.items())) if removed
+                else "none" if str(getattr(self.A, "contaminants", getattr(self.C.a, "contaminants", "auto"))) != "off"
+                else "none (--contaminants off)")))
+            if len(r):
+                items.append(("table", "Contaminant genera and suspects", r[[c for c in (
+                    "omic", "genus", "status", "rules", "domain", "prevalence", "mean_rel", "mt_samples", "mg_share",
+                    "mg_resident") if c in r.columns]]))
+        if "qc_balance" in have:
+            b = read_table(rel, "qc_balance").sort_values("p")
+            items.append(("table", "QC metrics between the groups (groups of the qc run)", b))
+        if "qc_confounding" in have:
+            c = read_table(rel, "qc_confounding")
+            if len(c):
+                items.append(("table", "Group vs batch (Cramer's V; flag V >= 0.5)", c))
+        self.add("checks", "Study QC checks", *items)
 
     def s_alpha(self):
         ms = [m for m in self.res["sample_metrics"].columns if m.startswith(("shannon_", "richness_"))]
@@ -531,7 +599,7 @@ class Report:
         self.add("methods", "Settings and notes", ("table", "", pd.DataFrame(rows, columns=["setting", "value"])))
 
     def build(self):
-        for fn in (self.s_design, self.s_findings, self.s_covariates, self.s_qc, self.s_reads, self.s_alpha, self.s_metric_tests,
+        for fn in (self.s_design, self.s_findings, self.s_covariates, self.s_qc, self.s_reads, self.s_checks, self.s_alpha, self.s_metric_tests,
                    self.s_composition, self.s_beta, self.s_features, self.s_models, self.s_mags, self.s_ratio,
                    self.s_dispersion, self.s_methods):
             try:

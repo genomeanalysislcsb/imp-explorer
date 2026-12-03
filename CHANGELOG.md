@@ -11,6 +11,12 @@
   `qc_contaminant_rules`, `qc_contaminant_load`, `qc_balance`, `qc_confounding`; new cards on the QC page.
 - cohort: contaminant genera of `imp-explorer qc` are removed from the Kraken2 genus / species layers of their omic
   (`--contaminants auto`, default; `off` keeps them).
+- qc contaminants: lineage from the Kraken2 reports; plants and animals left out (`non_microbial`); RNA without DNA
+  of eukaryotic microbes or of genera resident in the gut of other samples (cross-talk) only makes a suspect;
+  `--exempt`. Report section *Study QC checks* (identity, contaminants, balance, group vs batch).
+- qc `--sourmash` (optional): the flagged mt libraries are checked with k-mer sketches of the preprocessed reads
+  (containment of the mt in its own and in the matched mg, unflagged controls for scale); `sm_own`, `sm_other`,
+  `sm_verdict` in `qc_identity`; a strong check the reads do not confirm becomes WARN.
 
 - cohort: **read processing** section in the report (every sample, flags not applied): read pairs after trimming and
   after all filters, share of the trimmed reads removed per filter (`mg_host_fraction` / `mt_host_fraction`: human

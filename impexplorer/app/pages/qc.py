@@ -102,23 +102,25 @@ def checks_layout(data):
                       "similar: %d of %d assessable." % (ok, tested)),
             card("Libraries to check", grid("qc-identity-grid", flagged[[
                 c for c in ("sample_id", "participant", "category", "margin", "other_best", "other_participant",
-                            "other_in_top5", "mt_pairs", "reason") if c in flagged.columns]], height=420,
-                number_cols=("margin", "mt_pairs")),
+                            "other_in_top5", "sm_verdict", "sm_own", "sm_other", "mt_pairs", "reason")
+                if c in flagged.columns]], height=420, number_cols=("margin", "mt_pairs", "sm_own", "sm_other")),
                 note="check -> WARN, strong check -> FAIL of the mt layer in the sample QC; taxonomy cannot prove a "
                      "mix-up (read fingerprints or strains can)"),
         ], className="grid g2"))
     if data.has("qc_contaminant_rules"):
-        r = data.q("SELECT * FROM qc_contaminant_rules WHERE status IN ('contaminant', 'suspect') "
+        r = data.q("SELECT * FROM qc_contaminant_rules WHERE status IN ('contaminant', 'suspect', 'exempt') "
                    "ORDER BY omic, status, genus")
         omics = sorted(data.q("SELECT DISTINCT omic FROM qc_contaminant_rules")["omic"].astype(str)) \
             if not data.has("qc_contaminant_load") else \
             sorted(data.q("SELECT DISTINCT omic FROM qc_contaminant_load")["omic"].astype(str))
         cards = [card("Contaminant genera", grid("qc-cont-grid", r[[c for c in (
-            "omic", "genus", "status", "rules", "prevalence", "mean_rel", "mg_share", "batch_q", "batch_eta2",
-            "input_rho") if c in r.columns]], height=420, number_cols=("prevalence", "mean_rel", "mg_share",
-                                                                       "batch_q", "batch_eta2", "input_rho")),
+            "omic", "genus", "status", "rules", "domain", "prevalence", "mean_rel", "mt_samples", "mg_share",
+            "mg_resident", "batch_q", "batch_eta2", "input_rho") if c in r.columns]], height=420,
+            number_cols=("prevalence", "mean_rel", "mg_share", "batch_q", "batch_eta2", "input_rho")),
             note="found from the data (no blanks): contaminant = mt RNA without DNA, or kit list + a batch / "
-                 "low-input rule; suspect = a data rule only. 'imp-explorer cohort' removes the contaminants.")]
+                 "low-input rule; suspect = a data rule only, or RNA without DNA of a eukaryote or of a genus that "
+                 "lives in the gut of other samples (cross-talk). Plants and animals are left out. 'imp-explorer "
+                 "cohort' removes the contaminants.")]
         if data.has("qc_contaminant_load") and omics:
             cards.append(card("Contaminant load", html.Div([control("layer", dd("qc-cont-omic", omics, omics[-1]))],
                                                            className="controls"), graph("qc-cont-box"),

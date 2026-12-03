@@ -15,6 +15,11 @@ identity      Does each metatranscriptome (mt) come from the same person as its 
               mix-up) / not_assessable (mt below --identity-min-pairs, no species or no own mg).
               Taxonomy cannot prove a mix-up; read-level fingerprints (Mash, sourmash) or strains can.
               Table qc_identity; check -> WARN, strong_check -> FAIL of the mt layer in sample_qc.
+              --sourmash (optional) confirms the flagged libraries with the reads: k-mer sketches of the
+              preprocessed R1 reads (sourmash, k 31, scaled 1000) of the flagged mt, its own mg and the mg it
+              matches; containment of the mt k-mers in each mg (sm_own, sm_other) -> sm_verdict confirmed
+              (sm_other >= 2 x sm_own), not_confirmed (sm_own >= sm_other: FAIL becomes WARN), unclear, no_reads.
+              A few unflagged samples are sketched as controls (typical own and cross containment).
 
 contaminants  Contaminant genera without blanks, from the data, per layer (mg, mt):
               rna_no_dna   (mt) genus >= 1e-4 in the mt of a sample, while the mg of the same samples has it
@@ -25,9 +30,15 @@ contaminants  Contaminant genera without blanks, from the data, per layer (mg, m
                            --kit-list replaces it), minus the genera native to the habitat (--habitat)
               low_input    share rises as the DNA / RNA concentration of the extract falls (--conc, decontam-like):
                            Spearman rho <= -0.3 and BH q < 0.05
+              Before the rules, every genus gets its lineage from the Kraken2 reports of the samples (domain,
+              kingdom): plants and animals are left out (status non_microbial, as the 58 plant and 31 animal
+              genera of COVALUX), --exempt genera too (status exempt).
               contaminant: mt  rna_no_dna on its own, or kit_list + one data rule (batch / low_input)
                            mg  kit_list + one data rule
-              suspect:     a data rule without the kit list (kept; for a sensitivity analysis)
+              suspect:     a data rule without the kit list (kept; for a sensitivity analysis); and rna_no_dna of
+                           a eukaryotic microbe (fungi, protists: little DNA next to many transcripts) or of a genus
+                           that lives in the gut of some samples (mg >= 1e-3 in >= 2 samples: RNA without DNA in the
+                           others points to cross-talk between libraries, not to a reagent)
               Tables qc_contaminant_rules (every tested genus), qc_contaminant_load (share of the genus-level
               profile in contaminant genera, per sample and layer). 'imp-explorer cohort --contaminants' removes
               them before the analysis.
@@ -84,6 +95,55 @@ def qc_value(release, omic, metric):
     v = qc[(qc["omic"] == omic) & (qc["metric"] == metric)].groupby("sample_id")["value"].first()
     v.index = v.index.astype(str)
     return pd.to_numeric(v, errors="coerce")
+
+
+NON_MICROBIAL_KINGDOMS = {"Viridiplantae", "Metazoa"}
+
+
+def parse_kreport(path, genera):
+    """Kraken2 report (pct, clade reads, direct reads, rank code, taxid, indented name) -> {genus: (domain,
+    kingdom)} for the genera asked for (the lineage is read from the indentation)"""
+    import gzip
+    out, stack = {}, []
+    op = gzip.open if path.endswith(".gz") else open
+    with op(path, "rt", errors="replace") as fh:
+        for ln in fh:
+            f = ln.rstrip("\n").split("\t")
+            if len(f) < 6 or not f[3]:
+                continue
+            raw = f[5]
+            name = raw.strip()
+            depth = (len(raw) - len(raw.lstrip(" "))) // 2
+            while stack and stack[-1][0] >= depth:
+                stack.pop()
+            stack.append((depth, f[3].strip(), name))
+            if f[3].strip() == "G" and name in genera and name not in out:
+                dom = next((n for _, r, n in stack if r == "D"), "")
+                kng = next((n for _, r, n in stack if r == "K"), "")
+                out[name] = (dom, kng)
+    return out
+
+
+def lineage(release, genera, max_reports=60):
+    """{genus: (domain, kingdom)} from the Kraken2 reports of the IMP3 sample folders of the release (until every
+    genus is found or max_reports were read); {} when the folders are not reachable"""
+    from .readers.imp3 import find
+    want, out, n = set(genera), {}, 0
+    smp = read_table(release, "samples")
+    if "imp_dir" not in smp.columns:
+        return out
+    for d in smp["imp_dir"].dropna().astype(str):
+        if not want - set(out) or n >= max_reports:
+            break
+        if not os.path.isdir(d):
+            continue
+        for o in ("mt", "mg"):
+            p = find(d, "Analysis/taxonomy/kraken/%s.kraken.report" % o,
+                     "Analysis/taxonomy/kraken/%s.kraken.unfiltered.report" % o)
+            if p:
+                n += 1
+                out.update(parse_kreport(p, want - set(out)))
+    return out
 
 
 def _bh(p):
@@ -201,10 +261,12 @@ def _kruskal(values, labels):
 
 def contaminants(gen, meta, batch=None, conc=None, group=None, kit=None, habitat="gut", min_samples=5,
                  mt_min=1e-4, mg_min=1e-5, mg_share=0.10, detect=1e-4, prevalence=0.05, batch_q=0.01,
-                 batch_eta=0.10, input_rho=-0.3, input_q=0.05):
+                 batch_eta=0.10, input_rho=-0.3, input_q=0.05, lineage=None, exempt=(), resident=1e-3,
+                 resident_n=2):
     """gen: {omic: samples x genus rel. abundance}; meta: samples table (index sample_id); batch / conc:
-    {omic: metadata column}. -> DataFrame: omic, genus, rules and status (every genus tested)"""
-    batch, conc = batch or {}, conc or {}
+    {omic: metadata column}; lineage: {genus: (domain, kingdom)}. -> DataFrame: omic, genus, rules and status
+    (every genus tested)"""
+    batch, conc, lineage, exempt = batch or {}, conc or {}, lineage or {}, set(exempt or ())
     kit = (kit if kit is not None else kit_list()) - NATIVE.get(habitat, set())
     rows = []
     for o, M in gen.items():
@@ -273,15 +335,35 @@ def contaminants(gen, meta, batch=None, conc=None, group=None, kit=None, habitat
                 R["input_rho"], R["input_q"] = rho, q
                 R["low_input"] = (rho <= input_rho) & (q < input_q)
         R["kit_list"] = [g in kit for g in R.index]
+        R["domain"] = [lineage.get(g, ("", ""))[0] for g in R.index]
+        R["kingdom"] = [lineage.get(g, ("", ""))[1] for g in R.index]
+        G = gen.get("mg")
+        R["mg_resident"] = [int((G[g] >= resident).sum()) if G is not None and g in G.columns else 0
+                            for g in R.index]
         data_rule = R["batch"] | R["low_input"]
-        cont = (R["kit_list"] & data_rule) | (R["rna_no_dna"] if o == "mt" else False)
-        R["status"] = np.where(cont, "contaminant", np.where(data_rule, "suspect", ""))
-        R["rules"] = [", ".join(n for n in ("rna_no_dna", "batch", "low_input", "kit_list") if r[n])
-                      for _, r in R.iterrows()]
+        euk = R["domain"] == "Eukaryota"
+        res = R["mg_resident"] >= resident_n
+        strong_rna = R["rna_no_dna"] & ~euk & ~res if o == "mt" else False
+        cont = (R["kit_list"] & data_rule) | strong_rna
+        weak_rna = R["rna_no_dna"] & (euk | res) if o == "mt" else False
+        R["status"] = np.where(cont, "contaminant", np.where(data_rule | weak_rna, "suspect", ""))
+        nonmic = R["kingdom"].isin(NON_MICROBIAL_KINGDOMS)
+        R.loc[nonmic, "status"] = "non_microbial"
+        R.loc[[g in exempt for g in R.index], "status"] = "exempt"
+        why = []
+        for g, r in R.iterrows():
+            w = [n for n in ("rna_no_dna", "batch", "low_input", "kit_list") if r[n]]
+            if r["rna_no_dna"] and r["domain"] == "Eukaryota":
+                w.append("eukaryote")
+            if r["rna_no_dna"] and r["mg_resident"] >= resident_n:
+                w.append("gut resident (cross-talk?)")
+            why.append(", ".join(w))
+        R["rules"] = why
         R.insert(0, "omic", o)
         rows.append(R.reset_index())
-    cols = ["omic", "genus", "prevalence", "mean_rel", "mt_samples", "mg_share", "rna_no_dna", "batch_q",
-            "batch_eta2", "batch", "input_rho", "input_q", "low_input", "kit_list", "rules", "status"]
+    cols = ["omic", "genus", "domain", "kingdom", "prevalence", "mean_rel", "mt_samples", "mg_share", "mg_resident",
+            "rna_no_dna", "batch_q", "batch_eta2", "batch", "input_rho", "input_q", "low_input", "kit_list",
+            "rules", "status"]
     return pd.concat(rows, ignore_index=True).reindex(columns=cols) if rows else pd.DataFrame(columns=cols)
 
 
@@ -409,3 +491,106 @@ def confounding(meta, group, columns, flag=0.5):
         rows.append({"batch": c, "levels": tab.shape[1], "n": int(n), "cramers_v": v,
                      "p": chi2_test(tab.values), "flag": bool(v >= flag)})
     return pd.DataFrame(rows, columns=["batch", "levels", "n", "cramers_v", "p", "flag"])
+
+
+# ---------------------------------------------------------------- sourmash confirmation of the identity check
+
+def preprocessed_reads(imp_dir, omic):
+    """R1 of the preprocessed reads of an IMP3 sample folder (None if absent)"""
+    from .readers.imp3 import find
+    if not imp_dir or not os.path.isdir(str(imp_dir)):
+        return None
+    return find(str(imp_dir), "Preprocessing/%s.r1.preprocessed.fq.gz" % omic, "Preprocessing/%s.r1.preprocessed.fq" % omic)
+
+
+def sourmash_available():
+    import shutil
+    try:
+        import sourmash  # noqa: F401
+    except ImportError:
+        return False
+    return shutil.which("sourmash") is not None
+
+
+def sketch(fq, sig, k=31, scaled=1000):
+    """sourmash sketch of one FASTQ (kept and reused while newer than the FASTQ)"""
+    import subprocess
+    if os.path.exists(sig) and os.path.getmtime(sig) >= os.path.getmtime(fq):
+        return sig
+    tmp = sig + ".tmp"
+    r = subprocess.run(["sourmash", "sketch", "dna", "-p", "k=%d,scaled=%d" % (k, scaled), "-o", tmp,
+                        "--name", os.path.basename(sig)[:-4], fq], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                       text=True)
+    if r.returncode != 0 or not os.path.exists(tmp):
+        raise RuntimeError("sourmash sketch %s failed: %s" % (fq, (r.stderr or "")[-300:]))
+    os.replace(tmp, sig)
+    return sig
+
+
+_SIGS = {}
+
+
+def containment(sig_a, sig_b, k=31):
+    """share of the k-mers of a (mt) found in b (mg)"""
+    import sourmash
+    for p in (sig_a, sig_b):
+        if p not in _SIGS:
+            _SIGS[p] = sourmash.load_one_signature(p, ksize=k).minhash
+    return float(_SIGS[sig_a].contained_by(_SIGS[sig_b]))
+
+
+def confirm_identity(ident, imp_dirs, outdir, k=31, scaled=1000, threads=4, controls=5, ratio=2.0,
+                     sketch_fn=None, contain_fn=None, log=None):
+    """add sm_own, sm_other, sm_verdict to the flagged rows of qc_identity; -> (table, summary dict)"""
+    from concurrent.futures import ThreadPoolExecutor
+    sketch_fn = sketch_fn or sketch
+    contain_fn = contain_fn or containment
+    log = log or (lambda m: None)
+    t = ident.copy()
+    for c in ("sm_own", "sm_other"):
+        t[c] = np.nan
+    t["sm_verdict"] = ""
+    flagged = t[t["category"].isin(["check", "strong_check"])]
+    summary = {"flagged": int(len(flagged)), "k": k, "scaled": scaled}
+    if flagged.empty:
+        return t, summary
+    ok = t[t["category"] == "own_sample"]["sample_id"].astype(str).tolist()
+    ctrl = ok[:max(0, int(controls))]
+    need = set()
+    for _, r in flagged.iterrows():
+        need |= {(str(r["sample_id"]), "mt"), (str(r["sample_id"]), "mg"), (str(r["other_best"]), "mg")}
+    for c in ctrl:
+        need |= {(c, "mt"), (c, "mg")}
+    os.makedirs(outdir, exist_ok=True)
+    jobs = {}
+    for sid, o in sorted(need):
+        fq = preprocessed_reads(imp_dirs.get(sid), o)
+        if fq:
+            jobs[(sid, o)] = (fq, os.path.join(outdir, "%s.%s.k%d.s%d.sig" % (sid, o, k, scaled)))
+    log("sourmash: sketching %d read files (%d flagged mt libraries, %d controls) in %s"
+        % (len(jobs), len(flagged), len(ctrl), outdir))
+    sigs = {}
+    with ThreadPoolExecutor(max(1, int(threads))) as ex:
+        fut = {key: ex.submit(sketch_fn, fq, sig, k, scaled) for key, (fq, sig) in jobs.items()}
+        for key, f in fut.items():
+            try:
+                sigs[key] = f.result()
+            except Exception as e:                      # one broken file must not stop the others
+                log("sourmash: %s %s: %s" % (key[0], key[1], e))
+    for i, r in flagged.iterrows():
+        sid, other = str(r["sample_id"]), str(r["other_best"])
+        a, own, oth = sigs.get((sid, "mt")), sigs.get((sid, "mg")), sigs.get((other, "mg"))
+        if not (a and own and oth):
+            t.loc[i, "sm_verdict"] = "no_reads"
+            continue
+        so, sx = contain_fn(a, own), contain_fn(a, oth)
+        t.loc[i, ["sm_own", "sm_other"]] = [so, sx]
+        t.loc[i, "sm_verdict"] = "confirmed" if sx > 0 and sx >= ratio * so else \
+            "not_confirmed" if so >= sx else "unclear"
+    own_c = [contain_fn(sigs[(c, "mt")], sigs[(c, "mg")]) for c in ctrl if (c, "mt") in sigs and (c, "mg") in sigs]
+    cross = [contain_fn(sigs[(a, "mt")], sigs[(b, "mg")]) for a, b in zip(ctrl, ctrl[1:] + ctrl[:1])
+             if a != b and (a, "mt") in sigs and (b, "mg") in sigs]
+    summary.update({"controls": ctrl, "control_own_median": float(np.median(own_c)) if own_c else None,
+                    "control_cross_median": float(np.median(cross)) if cross else None,
+                    "verdicts": t.loc[flagged.index, "sm_verdict"].value_counts().to_dict()})
+    return t, summary

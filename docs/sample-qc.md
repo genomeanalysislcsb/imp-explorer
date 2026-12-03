@@ -76,6 +76,7 @@ imp-explorer qc --data release_v0.4 --group-col cohort --participant subject \
 | `--conc layer=column,...` | contaminant rule *low input* (DNA / RNA concentration of the extract) |
 | `--habitat gut\|oral\|none` | kit-list genera native to the habitat are not contaminants (gut: *Escherichia*, *Enterobacter*, *Streptococcus*; oral: *Streptococcus*, *Kingella*, *Abiotrophia*, *Corynebacterium*) |
 | `--kit-list FILE` | replaces the kit-contaminant list (first column: genus) |
+| `--exempt genus,...` | genera never called contaminants (e.g. dietary organisms, known residents) |
 
 ### MG-MT identity
 
@@ -96,8 +97,30 @@ the whole release is searched:
 | `not_assessable` | mt below `--identity-min-pairs` (5 M), no species, or no own mg | – |
 
 In COVALUX this score put the own person first for 93 % of the mt libraries (Bray-Curtis on species: 76 %) and
-found three plate mix-ups. Taxonomy cannot prove a mix-up; read-level fingerprints (Mash, sourmash) or strain
-profiles can. Table `qc_identity`.
+found three plate mix-ups. Taxonomy cannot prove a mix-up; read-level fingerprints or strain profiles can. Table
+`qc_identity`.
+
+#### Confirmation with the reads (`--sourmash`, optional)
+
+```bash
+micromamba install -c conda-forge -c bioconda sourmash     # once, in the active imp-explorer environment
+imp-explorer qc --data release_v0.4 --group-col group --sourmash --threads 8
+```
+
+For every flagged mt library (check, strong check) sourmash sketches the preprocessed R1 reads of the mt, of its own
+mg and of the mg it matched (`Preprocessing/{mg,mt}.r1.preprocessed.fq.gz` in the IMP3 folders, so run it where
+they are reachable; k 31, scaled 1000), plus `--sourmash-controls` (5) unflagged samples for scale. The containment
+of the mt k-mers in each mg is written to `qc_identity`:
+
+| column | meaning |
+| --- | --- |
+| `sm_own` / `sm_other` | share of the mt k-mers found in the own mg / in the matched mg |
+| `sm_verdict` | `confirmed` (sm_other ≥ 2 × sm_own), `not_confirmed` (sm_own ≥ sm_other), `unclear`, `no_reads` |
+
+A strong check the reads do not confirm becomes WARN instead of FAIL; the reasons in `sample_qc` carry both
+containments. The log also gives the median own and cross-person containment of the controls. Sketches are kept in
+`<release>/qc_sourmash` (`--sourmash-dir`) and reused while newer than the reads, so a second run is fast. Without
+sourmash installed the option is skipped with a warning.
 
 ### Contaminants without blanks
 
@@ -110,9 +133,20 @@ Studies without extraction or library blanks find contaminant genera from the da
 | `kit_list` | genus on the list of Salter et al. 2014 (BMC Biology 12:87), minus the habitat's own genera | found again and again in blank extractions |
 | `low_input` | share rises as the extract concentration falls (`--conc`): Spearman ρ ≤ −0.3, BH q < 0.05 | the decontam frequency idea; stool is high biomass, so it rarely fires |
 
+Before the rules each genus gets its lineage (domain, kingdom) from the Kraken2 reports in the IMP3 folders of
+the samples (`imp_dir`, so run `qc` where those folders are reachable). Plants and animals (Viridiplantae,
+Metazoa) are left out (status `non_microbial`): dietary RNA such as *Cucumis* is not a reagent contaminant.
+Without reachable reports the lineage is unknown and the log says so; `--exempt` covers such genera.
+
 A genus is a **contaminant** in mt with `rna_no_dna` alone or with `kit_list` + one data rule (`batch`,
-`low_input`); in mg with `kit_list` + one data rule. A data rule without the kit list makes it a **suspect**: kept,
-for a sensitivity analysis. Tables `qc_contaminant_rules` (every tested genus with every rule) and
+`low_input`); in mg with `kit_list` + one data rule. It is only a **suspect** (kept, for a sensitivity analysis)
+with a data rule without the kit list, or with `rna_no_dna` when it is
+
+- a eukaryotic microbe (fungi such as *Candida*, protists such as *Blastocystis*): many transcripts next to little
+  DNA, so the rule does not separate them from reagents; or
+- a gut resident of other samples (mg ≥ 1e-3 in ≥ 2 samples, column `mg_resident`): RNA without DNA in the other
+  samples then points to cross-talk between libraries (e.g. index hopping from the carriers), not to a reagent;
+  removing the genus would remove it from its carriers too. Tables `qc_contaminant_rules` (every tested genus with every rule) and
 `qc_contaminant_load` (share of each sample's genus profile in contaminant genera). The cohort analysis removes the
 contaminant genera, and their species, from the Kraken2 layers of their omic (`--contaminants auto`, the default
 when the table exists).

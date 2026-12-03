@@ -69,14 +69,16 @@ TABLES = {
                "own vs best other person, category; written by 'imp-explorer qc'",
         "keys": ["sample_id"],
         "columns": ["sample_id", "participant", "mt_pairs", "mt_species", "own_z", "own_best", "other_z",
-                    "other_best", "other_participant", "margin", "other_in_top5", "category", "reason"],
+                    "other_best", "other_participant", "margin", "other_in_top5", "category", "reason", "sm_own", "sm_other",
+                    "sm_verdict"],
     },
     "qc_contaminant_rules": {
-        "doc": "contaminant rules per layer and genus (rna_no_dna, batch, low_input, kit_list) and the status "
-               "(contaminant, suspect); written by 'imp-explorer qc'",
+        "doc": "contaminant rules per layer and genus (rna_no_dna, batch, low_input, kit_list), lineage and the "
+               "status (contaminant, suspect, non_microbial, exempt); written by 'imp-explorer qc'",
         "keys": ["omic", "genus"],
-        "columns": ["omic", "genus", "prevalence", "mean_rel", "mt_samples", "mg_share", "rna_no_dna", "batch_q",
-                    "batch_eta2", "batch", "input_rho", "input_q", "low_input", "kit_list", "rules", "status"],
+        "columns": ["omic", "genus", "domain", "kingdom", "prevalence", "mean_rel", "mt_samples", "mg_share",
+                    "mg_resident", "rna_no_dna", "batch_q", "batch_eta2", "batch", "input_rho", "input_q", "low_input",
+                    "kit_list", "rules", "status"],
     },
     "qc_contaminant_load": {
         "doc": "share of each sample's genus profile in contaminant genera, per layer; written by 'imp-explorer qc'",

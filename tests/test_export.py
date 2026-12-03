@@ -1429,7 +1429,7 @@ def make_qc_release(out, seed=7):
         for v in (1, 2):
             sid = "%s_V%d" % (p, v)
             fc = rng.choice(["FC1", "FC2"])
-            samples.append({"sample_id": sid, "imp_dir": "/x/" + sid, "has_mg": True, "has_mt": True,
+            samples.append({"sample_id": sid, "imp_dir": os.path.join(out, "imp", sid), "has_mg": True, "has_mt": True,
                             "group": grp, "subject": p, "mg_flowcell": fc, "mt_plate": "plate_" + grp})
             for omic in ("mg", "mt"):
                 src = "P07" if (sid == "P03_V1" and omic == "mt") else p
@@ -1438,6 +1438,12 @@ def make_qc_release(out, seed=7):
                 reads = {s: a / tot * 1e6 for s, a in prof.items()}
                 if omic == "mt":
                     reads["Delftia acidovorans"] = 3e3
+                    reads["Candida albicans"] = 400.0             # fungus: transcripts, little DNA
+                    reads["Cucumis sativus"] = 400.0              # dietary plant RNA
+                    if p != "P00":
+                        reads["Megamonas funiformis"] = 300.0     # cross-talk from the carrier P00
+                if p == "P00":
+                    reads["Megamonas funiformis"] = 5e4           # gut resident of P00 (mg and mt, both visits)
                 if omic == "mg" and fc == "FC2":
                     reads["Ralstonia pickettii"] = 2e3
                     reads["Faecalitalea cylindroides"] = 4e3
@@ -1451,6 +1457,14 @@ def make_qc_release(out, seed=7):
                     rows.append((sid, omic, "genus", g, r))
                 pairs = 1e6 if (sid == "P11_V2" and omic == "mt") else 2e7
                 qc.append({"sample_id": sid, "omic": omic, "metric": "trimmed:pairs", "value": pairs})
+    kdir = os.path.join(out, "imp", "P00_V1", "Analysis", "taxonomy", "kraken")
+    os.makedirs(kdir, exist_ok=True)
+    with open(os.path.join(kdir, "mt.kraken.report"), "w") as fh:
+        for depth, rank, taxid, name in [(0, "R", 1, "root"), (1, "D", 2759, "Eukaryota"), (2, "K", 4751, "Fungi"),
+                                         (4, "G", 5475, "Candida"), (2, "K", 33090, "Viridiplantae"),
+                                         (5, "G", 3655, "Cucumis"), (1, "D", 2, "Bacteria"),
+                                         (4, "G", 158846, "Megamonas"), (4, "G", 80865, "Delftia")]:
+            fh.write("0.10\t100\t10\t%s\t%d\t%s%s\n" % (rank, taxid, "  " * depth, name))
     t = pd.DataFrame(rows, columns=["sample_id", "omic", "rank", "taxon", "reads"])
     t["source"] = "kraken2_bracken"
     t["taxid"] = 0
@@ -1483,8 +1497,19 @@ def test_qc_checks(tmp_path):
     assert st[("mg", "Ralstonia")] == "contaminant"           # kit list + batch
     assert st[("mg", "Faecalitalea")] == "suspect"            # batch only
     assert "Homo" not in set(rules["genus"])
+    assert st[("mt", "Candida")] == "suspect" and st[("mt", "Cucumis")] == "non_microbial"
+    assert st[("mt", "Megamonas")] == "suspect"               # resident in P00: cross-talk, not reagent
+    rr = rules.set_index(["omic", "genus"])
+    assert rr.loc[("mt", "Candida"), "domain"] == "Eukaryota" and "eukaryote" in rr.loc[("mt", "Candida"), "rules"]
+    assert rr.loc[("mt", "Megamonas"), "mg_resident"] >= 2
     assert not (st.drop([("mt", "Delftia"), ("mg", "Ralstonia"), ("mg", "Faecalitalea")], errors="ignore")
                 == "contaminant").any()
+    # --exempt: never a contaminant
+    assert sampleqc.main(["--data", out, "--participant", "subject", "--exempt", "Delftia", "--format", "tsv"]) == 0
+    st2 = read_table(out, "qc_contaminant_rules").set_index(["omic", "genus"])["status"]
+    assert st2[("mt", "Delftia")] == "exempt"
+    assert sampleqc.main(["--data", out, "--participant", "subject", "--batch", "mg=mg_flowcell,mt=mt_plate",
+                          "--format", "tsv"]) == 0
     load = read_table(out, "qc_contaminant_load")
     assert set(load["omic"]) == {"mg", "mt"}
     assert (load[load["omic"] == "mt"]["share"] > 0).all()
@@ -1507,3 +1532,53 @@ def test_qc_checks(tmp_path):
     assert sampleqc.main(["--data", out, "--no-checks", "--format", "tsv"]) == 0
     q = read_table(out, "sample_qc").set_index(["sample_id", "layer"])
     assert q.loc[("P03_V1", "mt"), "status"] == "PASS"
+
+
+def test_qc_identity_sourmash(tmp_path):
+    """--sourmash confirmation of the identity check: sketches of flagged mt, own mg, partner mg and controls;
+    a confirmed swap stays FAIL, a strong check the reads do not support becomes WARN (sourmash itself faked)"""
+    import gzip
+    from impexplorer import qcchecks, sampleqc
+    out = make_qc_release(str(tmp_path / "rel"))
+    smp = read_table(out, "samples")
+    dirs = dict(zip(smp["sample_id"].astype(str), smp["imp_dir"]))
+    for sid, d in dirs.items():
+        os.makedirs(os.path.join(d, "Preprocessing"), exist_ok=True)
+        for o in ("mg", "mt"):
+            with gzip.open(os.path.join(d, "Preprocessing", "%s.r1.preprocessed.fq.gz" % o), "wt") as fh:
+                fh.write("@r\nACGT\n+\nIIII\n")
+    sp = qcchecks.profiles(out, "species")
+    ident = qcchecks.identity(sp["mg"], sp["mt"], dict(zip(smp["sample_id"], smp["subject"])),
+                              qcchecks.qc_value(out, "mt", "trimmed:pairs"))
+    sketched = []
+
+    def fake_sketch(fq, sig, k, scaled):
+        sketched.append(os.path.basename(sig))
+        return sig
+
+    def truth(sig):
+        sid, o = os.path.basename(sig).split(".")[:2]
+        return ("P07" if (sid == "P03_V1" and o == "mt") else sid.split("_")[0])
+
+    def fake_contain(a, b):
+        return 0.30 if truth(a) == truth(b) else 0.02
+
+    t, sm = qcchecks.confirm_identity(ident, dirs, str(tmp_path / "sm"), threads=2, controls=3,
+                                      sketch_fn=fake_sketch, contain_fn=fake_contain)
+    r = t.set_index("sample_id").loc["P03_V1"]
+    assert r["sm_verdict"] == "confirmed" and r["sm_other"] > r["sm_own"]
+    assert sm["control_own_median"] == 0.30 and sm["control_cross_median"] == 0.02
+    assert "P03_V1.mt.k31.s1000.sig" in sketched and len(sketched) <= 3 + 6
+    q, _ = sampleqc.build(out, identity=t)
+    assert q.set_index(["sample_id", "layer"]).loc[("P03_V1", "mt"), "status"] == "FAIL"
+    # reads say it is the own library: the strong check becomes a WARN
+    t2, _ = qcchecks.confirm_identity(ident, dirs, str(tmp_path / "sm"), controls=0, sketch_fn=fake_sketch,
+                                      contain_fn=lambda a, b: 0.3 if os.path.basename(a).split(".")[0] ==
+                                      os.path.basename(b).split(".")[0] else 0.02)
+    assert t2.set_index("sample_id").loc["P03_V1", "sm_verdict"] == "not_confirmed"
+    q2, _ = sampleqc.build(out, identity=t2)
+    row = q2.set_index(["sample_id", "layer"]).loc[("P03_V1", "mt")]
+    assert row["status"] == "WARN" and "not confirmed" in row["reasons"]
+    # without sourmash installed the option is skipped, not an error
+    if not qcchecks.sourmash_available():
+        assert sampleqc.main(["--data", out, "--sourmash", "--format", "tsv"]) == 0
