@@ -2,6 +2,8 @@
 
 ## unreleased
 
+- `imp-explorer fraction --remap-only` (e.g. mt_ext after mg_ext, same `--suffix`) no longer removes the bins of the
+  earlier fraction run; bins are replaced only by a run that reads bins.
 - **Identity of the further libraries in `imp-explorer qc`**: extracellular mg / mt and sRNA-Int / sRNA-Ext libraries
   are checked against every mg like the mt (rarity-weighted shared taxa; sRNA: taxa of the rRNA reads, genus level
   gives checks only), and by the share of their reads mapped to the assembly of their sample (mt, IMP3 remap of the

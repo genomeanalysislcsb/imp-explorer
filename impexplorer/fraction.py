@@ -194,7 +194,8 @@ def main(argv=None):
         old = read_table(a.data, k)
         if "omic" in old.columns:
             old = old[~old["omic"].astype(str).isin(new)]
-        if k == "bins" and len(old):                    # bins have no omic: those of this fraction by their id
+        if k == "bins" and len(old) and parts[k]:      # bins have no omic: those of this fraction by their id, only
+            # when this run brings bins (a --remap-only run of mt_ext must not drop the mg_ext bins of the same suffix)
             old = old[~old["bin_id"].astype(str).str.contains(":%s:" % a.suffix, regex=False)]
         add = pd.concat(parts[k], ignore_index=True) if parts[k] else None
         df = pd.concat([old, add], ignore_index=True) if add is not None and len(old) else (add if add is not None
