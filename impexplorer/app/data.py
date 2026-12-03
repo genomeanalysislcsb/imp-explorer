@@ -75,6 +75,16 @@ class Data:
         self.samples = self.q("SELECT * FROM samples") if "samples" in self.tables else pd.DataFrame(
             columns=["sample_id"])
         self.samples["sample_id"] = self.samples["sample_id"].astype(str)
+        # group columns that only the cohort run knew (cohort --metadata, e.g. a subgroup column): added to the samples,
+        # so that they can be used in 'group by' on every page (from cohort_qc: all samples with their group)
+        if "cohort_qc" in self.tables and self.designs():
+            raw = self._reader(self.tables["cohort_qc"])
+            for col in self.designs():
+                if col in self.samples.columns:
+                    continue
+                g = self._con.execute('SELECT sample_id, "group" FROM %s WHERE group_col = ?' % raw, [col]).df()
+                g = g[g["group"].astype(str) != "NA"]
+                self.samples[col] = self.samples["sample_id"].map(dict(zip(g["sample_id"].astype(str), g["group"])))
         self.meta_cols = [c for c in self.samples.columns if c not in HIDDEN_COLS | {"sample_id", "has_mg", "has_mt"}
                           and not str(c).startswith("has_")]
         # columns usable for grouping: few distinct values

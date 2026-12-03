@@ -8,6 +8,8 @@
   (`column:value; ...`); release tables with `group_col` and the settings per column in the manifest
   (`cohort_designs`); a group-column selector on the Cohort page. Covers sample subsets and several designs per
   release (COVALUX feedback, P3 / P4) without workaround columns.
+- app: group columns that only the cohort run had (`cohort --metadata`, e.g. a subgroup column) are added to the
+  samples, so they appear in 'group by' on every page.
 - `environment.yml`: sourmash (optional, `imp-explorer qc --sourmash`); pyproject extra `qc`.
 
 - **Provenance**: the release manifest (`provenance`) and `cohort.settings.json` record which code made them: version,
