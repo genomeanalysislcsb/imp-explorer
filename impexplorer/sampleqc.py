@@ -8,6 +8,8 @@ the sRNA-IMP fractions (e.g. srna_int, srna_ext), the protein fractions
   auto     rules on the release itself: no data in a layer -> missing; mg / mt read pairs after trimming below
            --min-mg-pairs / --min-mt-pairs -> FAIL; outliers flagged by 'imp-explorer cohort' (cohort_qc) -> WARN
   identity the MG-MT identity check (qcchecks): mt of another person likely -> WARN (check), FAIL (strong check)
+  identity further libraries (mg_ext, mt_ext, srna_*): profile check as for the mt (genus profiles: WARN only),
+           and reads mapping much worse to the own assembly -> WARN
   srna     the QC verdict of sRNA-IMP per library (PASS / WARN / FAIL, with its rules)
   manual   --flags FILE: sample_id, layer, status, reason (TSV/CSV). layer '*' = every layer of that sample, sample_id
            '*' = every sample in that layer (e.g. '*  mt_ext_remap  FAIL  not usable'); a manual
@@ -122,7 +124,7 @@ def _manual(cells, sid, layer, r):
     c[2] = ["manual"] + [x for x in c[2] if x != "manual"]
 
 
-def build(release, flags=None, min_mg_pairs=1e6, min_mt_pairs=1e6, identity=None):
+def build(release, flags=None, min_mg_pairs=1e6, min_mt_pairs=1e6, identity=None, lib_identity=None):
     """DataFrame sample_qc (sample_id, layer, status, reasons, source) and a list of notes"""
     notes = []
     smp = read_table(release, "samples")
@@ -179,6 +181,21 @@ def build(release, flags=None, min_mg_pairs=1e6, min_mt_pairs=1e6, identity=None
                 elif v:
                     why += "; reads (sourmash): %s" % v.replace("_", " ")
                 put(sid, "mt", lv, why, "identity")
+    # identity of the further libraries (qcchecks.library_identity): profile against every mg, mapping to the own
+    # assembly; species profiles: strong check -> FAIL, check -> WARN; much lower mapping -> WARN
+    if lib_identity is not None and len(lib_identity):
+        for _, r in lib_identity.iterrows():
+            sid, o = str(r["sample_id"]), str(r["library"])
+            layer = o if o in have else (o + "_remap" if o + "_remap" in have else None)
+            if layer is None or sid not in have[layer]:
+                continue
+            cat = str(r.get("category", "") or "")
+            if cat in ("check", "strong_check"):
+                lv = "FAIL" if cat == "strong_check" else "WARN"
+                put(sid, layer, lv, "identity (%s profile) %s: %s" % (r["rank"], cat.replace("_", " "), r["reason"]),
+                    "identity")
+            if bool(r.get("map_low")) and cat not in ("check", "strong_check"):
+                put(sid, layer, "WARN", "identity: %s" % r["reason"], "identity")
     # sRNA-IMP verdicts
     if _have(release, "srna_samples"):
         s = read_table(release, "srna_samples")
@@ -287,6 +304,24 @@ def run_checks(a):
         done["identity"] = {c: int(n.get(c, 0)) for c in C.CATEGORIES}
     else:
         say("identity: needs species profiles of mg and mt; skipped")
+    # the further libraries of a sample (extracellular mg / mt, sRNA-Int / sRNA-Ext): profile against every mg and
+    # the share of reads mapped to the own assembly
+    lib = C.library_identity(a.data, pmap, a.identity_min_rel, a.identity_strong)
+    if len(lib):
+        write_table(lib, a.data, "qc_identity_libraries", a.format)
+        done["identity_libraries"] = {}
+        for o, x in lib.groupby("library"):
+            n = x["category"].value_counts()
+            low = int(x["map_low"].fillna(False).astype(bool).sum())
+            prof = int((x["category"].fillna("") != "").sum())
+            ok = int(n.get("own_sample", 0) + n.get("own_participant", 0))
+            done["identity_libraries"][o] = {**{c: int(n.get(c, 0)) for c in C.CATEGORIES}, "map_low": low}
+            say("identity %s: %s%s" % (
+                o, ("own mg most similar for %d of %d assessable (%s); " % (
+                    ok, prof - int(n.get("not_assessable", 0)), x["rank"].dropna().iloc[0] if prof else "")
+                    if prof else ""), "mapping to the own assembly much lower for %d of %d" % (
+                    low, int(x["map_fraction"].notna().sum()))))
+    a._lib_identity = lib
     load = None
     gen = C.profiles(a.data, "genus")
     if gen:
@@ -382,7 +417,8 @@ def main(argv=None):
     ident, checks = None, {}
     if not a.no_checks:
         ident, checks = run_checks(a)
-    t, notes = build(a.data, a.flags, a.min_mg_pairs, a.min_mt_pairs, identity=ident)
+    t, notes = build(a.data, a.flags, a.min_mg_pairs, a.min_mt_pairs, identity=ident,
+                     lib_identity=getattr(a, "_lib_identity", None))
     for n in notes:
         say("warning: " + n)
     write_table(t, a.data, "sample_qc", a.format)

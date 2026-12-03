@@ -22,9 +22,8 @@ import concurrent.futures as cf
 import json
 import multiprocessing as mp
 import os
-import sys
-
 import re
+import sys
 
 import pandas as pd
 
@@ -77,6 +76,31 @@ def rename(res, sample, suffix):
     return out
 
 
+def remap_mapping(base, sample, suffix):
+    """share of the fraction's reads mapped to the main assembly (IMP3 remap: remapping/Stats/<omic>/<omic>.flagstat.txt)
+    -> qc rows of omic <omic>_<suffix>_remap: flagstat:primary, flagstat:primary_mapped, mapped_fraction. A library
+    from another person maps much worse to the assembly of the sample (identity check of 'imp-explorer qc')"""
+    rows = []
+    for o in ("mg", "mt"):
+        p = imp3.find(base, "remapping/Stats/%s/%s.flagstat.txt" % (o, o))
+        if not p:
+            continue
+        txt = open(p, errors="replace").read()
+        val = {}
+        for key, pat in (("total", r"^(\d+) \+ \d+ in total"), ("primary", r"^(\d+) \+ \d+ primary$"),
+                         ("mapped", r"^(\d+) \+ \d+ mapped \("), ("primary_mapped", r"^(\d+) \+ \d+ primary mapped")):
+            m = re.search(pat, txt, re.M)
+            if m:
+                val[key] = float(m.group(1))
+        om = "%s_%s_remap" % (o, suffix)
+        for k, v in val.items():
+            rows.append((sample, om, "flagstat:" + k, v))
+        den, num_ = val.get("primary", val.get("total")), val.get("primary_mapped", val.get("mapped"))
+        if den and num_ is not None:
+            rows.append((sample, om, "mapped_fraction", num_ / den))
+    return pd.DataFrame(rows, columns=["sample_id", "omic", "metric", "value"])
+
+
 def _one(args):
     sid, base, dbs, suffix, remap_only, kdb, ctax = args
     try:
@@ -93,6 +117,10 @@ def _one(args):
             if len(tx):
                 out["taxonomy"] = rename({**{k: pd.DataFrame() for k in TABLES_}, "taxonomy": tx}, sid, suffix)["taxonomy"]
                 omics += ["%s_%s" % (o, suffix) for o in sorted(set(tx["omic"]))]
+        rm = remap_mapping(base, sid, suffix)
+        if len(rm):
+            out["qc"] = pd.concat([out["qc"], rm], ignore_index=True) if len(out["qc"]) else rm
+            omics += sorted(set(rm["omic"]))
         rf = remap_functions(base, sid, dbs, suffix)
         if len(rf):
             out["functions"] = pd.concat([out["functions"], rf], ignore_index=True) if len(out["functions"]) else rf

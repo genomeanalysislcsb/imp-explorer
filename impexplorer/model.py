@@ -72,6 +72,15 @@ TABLES = {
                     "other_best", "other_participant", "margin", "other_in_top5", "category", "reason", "sm_own", "sm_other",
                     "sm_shift", "sm_verdict"],
     },
+    "qc_identity_libraries": {
+        "doc": "identity of the further libraries of a sample (extracellular mg / mt, sRNA-Int / sRNA-Ext; mt: mapping "
+               "only): taxa profile against every mg as for the mt (category), share of reads mapped to the own "
+               "assembly with a robust z within the library type (map_low); written by 'imp-explorer qc'",
+        "keys": ["library", "sample_id"],
+        "columns": ["library", "rank", "sample_id", "participant", "taxa", "shared_taxa", "own_z", "own_best",
+                    "other_z", "other_best", "other_participant", "margin", "category", "reason", "map_fraction",
+                    "map_median", "map_z", "map_low"],
+    },
     "qc_contaminant_rules": {
         "doc": "contaminant rules per layer and genus (rna_no_dna, batch, low_input, kit_list), lineage and the "
                "status (contaminant, suspect, non_microbial, exempt); written by 'imp-explorer qc'",

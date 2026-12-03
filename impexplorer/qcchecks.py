@@ -278,6 +278,120 @@ def _identity_cols(out):
     return out.reindex(columns=cols)
 
 
+# ---------------------------------------------------------------- identity of the other libraries
+
+def mapping_fractions(release):
+    """{library: Series sample_id -> share of the library's reads mapped to the assembly of the sample}: mt (IMP3
+    mapping to the co-assembly), mg_ext / mt_ext (IMP3 remap onto the intracellular assembly, 'imp-explorer fraction'),
+    srna_<fraction> (sRNA-IMP assembly_mapped_fraction, 'imp-explorer srna')"""
+    out = {}
+    qc = read_table(release, "qc")
+    if not qc.empty:
+        q = qc[qc["metric"] == "mapped_fraction"]
+        for o, x in q.groupby("omic"):
+            o = str(o)
+            lib = o[:-len("_remap")] if o.endswith("_remap") else o
+            if lib == "mg" or (not o.endswith("_remap") and o != "mt"):
+                continue                      # mg: the assembly is built from it; a fraction's own run: own assembly
+            v = pd.to_numeric(x.groupby("sample_id")["value"].first(), errors="coerce")
+            v.index = v.index.astype(str)
+            out[lib] = v
+    if table_path(release, "srna_qc"):
+        s = read_table(release, "srna_qc")
+        s = s[s["metric"] == "assembly_mapped_fraction"]
+        for o, x in s.groupby("omic"):
+            v = pd.to_numeric(x.groupby("sample_id")["value"].first(), errors="coerce")
+            v.index = v.index.astype(str)
+            out[str(o)] = v
+    return out
+
+
+def srna_profiles(release, min_libraries=0.5):
+    """{srna_<fraction>: (rank, samples x taxa)} from srna_features (taxa of the rRNA reads, sRNA-IMP): species if
+    at least min_libraries of the libraries have them, else genus"""
+    out = {}
+    if not table_path(release, "srna_features"):
+        return out
+    f = read_table(release, "srna_features")
+    f = f[f["set"].isin(("species", "genus"))]
+    f = f[~f["feature"].astype(str).str.match(HUMAN)]
+    for o, x in f.groupby("omic"):
+        n = x["sample_id"].nunique()
+        rank = "species" if x[x["set"] == "species"]["sample_id"].nunique() >= min_libraries * n else "genus"
+        y = x[x["set"] == rank]
+        M = y.pivot_table(index="sample_id", columns="feature", values="reads", aggfunc="sum", fill_value=0)
+        M.index = M.index.astype(str)
+        tot = M.sum(axis=1)
+        out[str(o)] = (rank, M[tot > 0].div(tot[tot > 0], axis=0))
+    return out
+
+
+def _robust_z(v):
+    """robust z of the logit of shares (median, 1.4826 x MAD)"""
+    x = np.clip(pd.to_numeric(v, errors="coerce").astype(float), 1e-4, 1 - 1e-4)
+    lg = np.log(x / (1 - x))
+    med = np.nanmedian(lg)
+    mad = 1.4826 * np.nanmedian(np.abs(lg - med))
+    return (lg - med) / mad if mad > 0 else pd.Series(np.nan, index=v.index)
+
+
+LIB_COLS = ["library", "rank", "sample_id", "participant", "taxa", "shared_taxa", "own_z", "own_best", "other_z",
+            "other_best", "other_participant", "margin", "category", "reason", "map_fraction", "map_median", "map_z",
+            "map_low"]
+
+
+def library_identity(release, participant=None, min_rel=1e-4, strong=-1.5, map_low_z=-3.5, min_shared=20):
+    """Does each further library (extracellular mg / mt, sRNA-Int / sRNA-Ext) come from the person of its sample?
+    Two signals per library:
+      profile   the rarity-weighted shared-taxa score against every mg of the release, as for the mt (identity()):
+                species for mg_ext / mt_ext, the taxa of the rRNA reads for sRNA (species, else genus; names must match
+                the mg taxonomy: with fewer than min_shared taxa in common with the mg the library is not assessable)
+      mapping   share of the library's reads mapped to the assembly of its sample (mt, the ext remap, sRNA-IMP):
+                strains and contigs are personal, so a library of another person maps much worse; robust z of the
+                logit within the library type, map_low at z <= map_low_z
+    -> one row per library and sample (mt: mapping only; its profile check is qc_identity)"""
+    sp, gen = profiles(release, "species"), profiles(release, "genus")
+    rows = []
+    libs = [(o, "species", sp[o], sp.get("mg")) for o in sp if o not in ("mg", "mt") and not o.endswith("_remap")]
+    for o, (rank, M) in srna_profiles(release).items():
+        libs.append((o, rank, M, (sp if rank == "species" else gen).get("mg")))
+    maps = mapping_fractions(release)
+    for o, rank, M, G in libs:
+        if G is None or M.empty:
+            continue
+        shared = (M.reindex(columns=G.columns.intersection(M.columns), fill_value=0) >= min_rel).sum(axis=1)
+        t = identity(G, M, participant, None, 0, min_rel, strong)
+        t.insert(0, "rank", rank)
+        t.insert(0, "library", o)
+        t["taxa"] = t["mt_species"]
+        t["shared_taxa"] = t["sample_id"].map(shared).fillna(0).astype(int)
+        few = t["shared_taxa"] < min_shared
+        t.loc[few, "category"] = "not_assessable"
+        t.loc[few, "reason"] = "fewer than %d taxa shared with the mg profiles (%s names)" % (min_shared, rank)
+        if rank != "species":                 # genus profiles of rRNA reads: a check, never a strong check
+            t.loc[t["category"] == "strong_check", "category"] = "check"
+        rows.append(t)
+    have = {(r, s) for t in rows for r, s in zip(t["library"], t["sample_id"])}
+    extra = [{"library": o, "rank": "", "sample_id": s, "category": "", "reason": ""}
+             for o, v in maps.items() for s in v.index if (o, s) not in have]
+    out = pd.concat(rows + ([pd.DataFrame(extra)] if extra else []), ignore_index=True) if rows or extra else \
+        pd.DataFrame(columns=LIB_COLS)
+    out["map_fraction"], out["map_median"], out["map_z"], out["map_low"] = np.nan, np.nan, np.nan, False
+    for o, v in maps.items():
+        z = _robust_z(v.dropna())
+        sel = out["library"] == o
+        out.loc[sel, "map_fraction"] = out.loc[sel, "sample_id"].map(v).values
+        out.loc[sel, "map_median"] = float(np.nanmedian(v)) if v.notna().any() else np.nan
+        out.loc[sel, "map_z"] = out.loc[sel, "sample_id"].map(z).values
+    out["map_low"] = pd.to_numeric(out["map_z"], errors="coerce") <= map_low_z
+    lowmsg = out["map_low"]
+    out.loc[lowmsg, "reason"] = [("%s; " % r if r else "") + "reads map much worse to the own assembly (%.3f, median "
+                                 "%.3f, z %.1f)" % (f, m, z) for r, f, m, z in
+                                 zip(out.loc[lowmsg, "reason"].fillna(""), out.loc[lowmsg, "map_fraction"],
+                                     out.loc[lowmsg, "map_median"], out.loc[lowmsg, "map_z"])]
+    return out.reindex(columns=LIB_COLS).sort_values(["library", "sample_id"]).reset_index(drop=True)
+
+
 # ---------------------------------------------------------------- contaminants
 
 def kit_list(path=None):

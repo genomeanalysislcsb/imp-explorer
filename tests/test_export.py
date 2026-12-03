@@ -1695,3 +1695,79 @@ def test_cohort_several_group_columns(tmp_path):
     assert set(ft["group_col"]) == {"group", "subgroup"}
     assert any("early" in x for x in ft[ft["group_col"] == "subgroup"]["comparison"])
     assert not any("NA" in x.split(" vs ") for x in ft[ft["group_col"] == "subgroup"]["comparison"])
+
+
+def test_qc_identity_libraries(tmp_path):
+    """identity of the further libraries: mg_ext (species) and sRNA-Int (genus of the rRNA reads) profiles against
+    every mg, and the mapping to the own assembly (ext remap, sRNA-IMP); flags in sample_qc of those layers"""
+    import numpy as np
+    from impexplorer import qcchecks, sampleqc
+    from impexplorer.release import write_table
+    out = make_qc_release(str(tmp_path / "rel"))
+    rng = np.random.default_rng(3)
+    tax = read_table(out, "taxonomy")
+    smp = read_table(out, "samples")
+    qc = read_table(out, "qc")
+    mg = tax[tax["omic"] == "mg"]
+    # mg_ext: a copy of the mg profiles with noise; P05_V1 gets the mg_ext of P09_V1 (mix-up)
+    ext = []
+    for sid in smp["sample_id"]:
+        src = "P09_V1" if sid == "P05_V1" else sid
+        x = mg[mg["sample_id"] == src].copy()
+        x["sample_id"], x["omic"] = sid, "mg_ext"
+        x["reads"] = x["reads"] * rng.lognormal(0, 0.3, len(x))
+        ext.append(x)
+    # sRNA-Int: genus profile of the rRNA reads; P12_V2 is the library of P15_V2
+    feats, sq, ss = [], [], []
+    for sid in smp["sample_id"]:
+        src = "P15_V2" if sid == "P12_V2" else sid
+        g = mg[(mg["sample_id"] == src) & (mg["rank"] == "genus")]
+        r = g["reads"].values * rng.lognormal(0, 0.4, len(g))
+        feats.append(pd.DataFrame({"sample_id": sid, "omic": "srna_int", "set": "genus", "feature": g["taxon"].values,
+                                   "reads": r, "rel": r / r.sum()}))
+        sq.append({"sample_id": sid, "omic": "srna_int", "metric": "assembly_mapped_fraction",
+                   "value": 0.05 if sid == "P12_V2" else float(np.clip(rng.normal(0.45, 0.04), 0, 1))})
+        ss.append({"sample_id": sid, "omic": "srna_int", "qc": "PASS"})
+        qc.loc[len(qc)] = {"sample_id": sid, "omic": "mg_ext_remap", "metric": "mapped_fraction",
+                           "value": 0.15 if sid == "P05_V1" else float(np.clip(rng.normal(0.8, 0.03), 0, 1))}
+        qc.loc[len(qc)] = {"sample_id": sid, "omic": "mt", "metric": "mapped_fraction",
+                           "value": float(np.clip(rng.normal(0.7, 0.03), 0, 1))}
+    write_table(pd.concat([tax] + ext, ignore_index=True), out, "taxonomy", "tsv")
+    smp["has_mg_ext"] = True
+    write_table(smp, out, "samples", "tsv")
+    write_table(qc, out, "qc", "tsv")
+    write_table(pd.concat(feats, ignore_index=True), out, "srna_features", "tsv")
+    write_table(pd.DataFrame(sq), out, "srna_qc", "tsv")
+    write_table(pd.DataFrame(ss), out, "srna_samples", "tsv")
+    assert sampleqc.main(["--data", out, "--participant", "subject", "--format", "tsv"]) == 0
+    t = read_table(out, "qc_identity_libraries")
+    t["map_low"] = t["map_low"].astype(str).str.lower().isin(("true", "1"))
+    li = t.set_index(["library", "sample_id"])
+    assert set(t["library"]) == {"mg_ext", "srna_int", "mt"}
+    assert li.loc[("mg_ext", "P05_V1"), "category"] == "strong_check"
+    assert li.loc[("mg_ext", "P05_V1"), "other_participant"] == "P09" and li.loc[("mg_ext", "P05_V1"), "map_low"]
+    assert li.loc[("srna_int", "P12_V2"), "rank"] == "genus"
+    assert li.loc[("srna_int", "P12_V2"), "category"] == "check"            # genus profile: never strong
+    assert li.loc[("srna_int", "P12_V2"), "map_low"]
+    ok = t[t["library"] == "mg_ext"]["category"].isin(["own_sample", "own_participant"]).sum()
+    assert ok == 39
+    assert t[t["library"] == "mt"]["category"].fillna("").eq("").all() and not t[t["library"] == "mt"]["map_low"].any()
+    q = read_table(out, "sample_qc").set_index(["sample_id", "layer"])
+    assert q.loc[("P05_V1", "mg_ext"), "status"] == "FAIL"
+    assert q.loc[("P12_V2", "srna_int"), "status"] == "WARN" and "identity" in q.loc[("P12_V2", "srna_int"), "source"]
+    assert q.loc[("P06_V1", "mg_ext"), "status"] == "PASS"
+    man = read_manifest(out)["sample_qc"]["checks"]["identity_libraries"]
+    assert man["mg_ext"]["strong_check"] == 1 and man["srna_int"]["map_low"] == 1
+
+
+def test_fraction_remap_mapping(tmp_path):
+    """imp-explorer fraction: remapping/Stats/<omic>/<omic>.flagstat.txt -> qc mapped_fraction of <omic>_ext_remap"""
+    from impexplorer.fraction import remap_mapping
+    d = tmp_path / "S01" / "remapping" / "Stats" / "mt"
+    d.mkdir(parents=True)
+    (d / "mt.flagstat.txt").write_text(
+        "1000 + 0 in total (QC-passed reads + QC-failed reads)\n900 + 0 primary\n100 + 0 secondary\n"
+        "0 + 0 supplementary\n0 + 0 duplicates\n0 + 0 primary duplicates\n700 + 0 mapped (70.00% : N/A)\n"
+        "630 + 0 primary mapped (70.00% : N/A)\n")
+    r = remap_mapping(str(tmp_path / "S01"), "S01", "ext").set_index("metric")["value"]
+    assert abs(r["mapped_fraction"] - 0.7) < 1e-9 and r["flagstat:primary"] == 900

@@ -261,8 +261,8 @@ class Report:
     def s_checks(self):
         from ..release import read_table, table_path
         rel = self.C.release
-        have = {n for n in ("qc_identity", "qc_contaminant_rules", "qc_balance", "qc_confounding")
-                if table_path(rel, n)}
+        have = {n for n in ("qc_identity", "qc_identity_libraries", "qc_contaminant_rules", "qc_balance",
+                            "qc_confounding") if table_path(rel, n)}
         if not have:
             return
         items = []
@@ -296,6 +296,25 @@ class Report:
                 items.append(("table", "Metatranscriptomes to check (%d)" % len(fl),
                               fl[[c for c in ("sample_id", "category", "margin", "own_z", "other_best", "other_z",
                                               "mt_species", "sm_verdict", "sm_own", "sm_other", "sm_shift") if c in fl.columns]]))
+        if "qc_identity_libraries" in have:
+            t = read_table(rel, "qc_identity_libraries")
+            t["map_low"] = t["map_low"].astype(str).str.lower().isin(("true", "1"))
+            parts = []
+            for o, x in t.groupby("library"):
+                n = x["category"].fillna("").value_counts()
+                prof = int((x["category"].fillna("") != "").sum()) - int(n.get("not_assessable", 0))
+                parts.append("%s: %s%d of %d map much worse to the own assembly" % (
+                    o, ("own mg most similar for %d of %d, %d check(s); " % (
+                        int(n.get("own_sample", 0) + n.get("own_participant", 0)), prof,
+                        int(n.get("check", 0) + n.get("strong_check", 0)))) if prof else "",
+                    int(x["map_low"].sum()), int(x["map_fraction"].notna().sum())))
+            items.append(("text", "Identity of the further libraries (profile against every metagenome; reads "
+                                  "mapped to the own assembly): " + "; ".join(parts) + "."))
+            fl = t[t["category"].isin(["check", "strong_check"]) | t["map_low"]]
+            if len(fl):
+                items.append(("table", "Further libraries to check (%d)" % len(fl),
+                              fl[[c for c in ("library", "sample_id", "category", "margin", "other_best", "map_fraction",
+                                              "map_z") if c in fl.columns]]))
         if "qc_contaminant_rules" in have:
             r = read_table(rel, "qc_contaminant_rules")
             r = r[r["status"].isin(["contaminant", "suspect", "exempt"])]

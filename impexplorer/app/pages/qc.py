@@ -1,6 +1,7 @@
 """QC: any QC metric by group, two metrics against each other (outliers, depth effects) and, after 'imp-explorer qc',
 the study checks: MG-MT identity, contaminant genera and their load, QC balance between groups, group vs batch."""
 import numpy as np
+import pandas as pd
 import plotly.graph_objects as go
 from dash import Input, Output, html
 
@@ -106,6 +107,32 @@ def checks_layout(data):
                 if c in flagged.columns]], height=420, number_cols=("margin", "mt_pairs", "sm_own", "sm_other", "sm_shift")),
                 note="check -> WARN, strong check -> FAIL of the mt layer in the sample QC; taxonomy cannot prove a "
                      "mix-up (read fingerprints or strains can)"),
+        ], className="grid g2"))
+    if data.has("qc_identity_libraries"):
+        t = data.q("SELECT * FROM qc_identity_libraries")
+        t["map_low"] = t["map_low"].astype(str).str.lower().isin(("true", "1"))
+        summ = []
+        for o, x in t.groupby("library"):
+            n = x["category"].fillna("").value_counts()
+            prof = int((x["category"].fillna("") != "").sum()) - int(n.get("not_assessable", 0))
+            summ.append({"library": o, "rank": ", ".join(sorted(set(x["rank"].dropna().astype(str)) - {""})),
+                         "assessable (profile)": prof,
+                         "own mg most similar": int(n.get("own_sample", 0) + n.get("own_participant", 0)),
+                         "check": int(n.get("check", 0)), "strong check": int(n.get("strong_check", 0)),
+                         "mapping known": int(x["map_fraction"].notna().sum()), "mapping much lower": int(x["map_low"].sum())})
+        flagged = t[t["category"].isin(["check", "strong_check"]) | t["map_low"]]
+        out.append(html.Div([
+            card("Identity of the further libraries", grid("qc-libid-sum", pd.DataFrame(summ), height=260),
+                 note="extracellular mg / mt and sRNA libraries: taxa profile against every mg (as for the mt; sRNA: "
+                      "taxa of the rRNA reads, genus level gives checks only) and the share of reads mapped to the "
+                      "own assembly (mt, ext remap, sRNA-IMP); a library of another person maps much worse"),
+            card("Libraries to check", grid("qc-libid-grid", flagged[[
+                c for c in ("library", "sample_id", "category", "margin", "other_best", "shared_taxa", "map_fraction",
+                            "map_median", "map_z", "reason") if c in flagged.columns]], height=420,
+                number_cols=("margin", "map_fraction", "map_median", "map_z")),
+                note="profile check -> WARN (strong check with species profiles -> FAIL), much lower mapping -> WARN "
+                     "of that layer in the sample QC; confirm by mapping the library onto the assemblies of its "
+                     "plate neighbours"),
         ], className="grid g2"))
     if data.has("qc_contaminant_rules"):
         r = data.q("SELECT * FROM qc_contaminant_rules WHERE status IN ('contaminant', 'suspect', 'exempt') "

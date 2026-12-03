@@ -129,6 +129,22 @@ containments. The log also gives the median own and cross-person containment of 
 `<release>/qc_sourmash` (`--sourmash-dir`) and reused while newer than the reads, so a second run is fast. Without
 sourmash installed the option is skipped with a warning.
 
+### Identity of the further libraries
+
+The same question for the other libraries of a sample: extracellular metagenome and metatranscriptome (fractions of
+`imp-explorer fraction`), sRNA-Int and sRNA-Ext (`imp-explorer srna`). Two signals per library, table
+`qc_identity_libraries` (one row per library and sample):
+
+| signal | how | flag |
+|---|---|---|
+| profile | the rarity-weighted shared-taxa score of the MG-MT check against every mg: species for `mg_ext` / `mt_ext`, the taxa of the rRNA reads for sRNA (species, else genus); fewer than 20 taxa shared with the mg profiles (different taxonomies) → `not_assessable` | `check` → WARN, `strong_check` → FAIL (species profiles only; genus profiles give checks) |
+| mapping | share of the library's reads mapped to the assembly of its sample: mt (co-assembly), `mg_ext` / `mt_ext` (IMP3 remap onto the intracellular assembly, `remapping/Stats/<omic>/<omic>.flagstat.txt`, read by `imp-explorer fraction`), sRNA (`assembly_mapped_fraction` of sRNA-IMP). Strains and contigs are personal: a library of another person maps much worse. Robust z of the logit within the library type | `map_low` (z ≤ −3.5) → WARN |
+
+The flags go to the layer of the library in `sample_qc` (`mg_ext`, `srna_int`, …). The mt has only the mapping row
+here (its profile check is `qc_identity`). Run it once on the final release, after all fractions and the sRNA
+cohort are added. A flagged library is confirmed by mapping its reads onto the assemblies of the samples next to it
+on the extraction / library plates.
+
 ### Contaminants without blanks
 
 Studies without extraction or library blanks find contaminant genera from the data, per layer:

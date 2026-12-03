@@ -2,6 +2,13 @@
 
 ## unreleased
 
+- **Identity of the further libraries in `imp-explorer qc`**: extracellular mg / mt and sRNA-Int / sRNA-Ext libraries
+  are checked against every mg like the mt (rarity-weighted shared taxa; sRNA: taxa of the rRNA reads, genus level
+  gives checks only), and by the share of their reads mapped to the assembly of their sample (mt, IMP3 remap of the
+  ext fractions, sRNA-IMP), which drops for a library of another person (robust z, `map_low`). Table
+  `qc_identity_libraries`; flags in `sample_qc` of those layers; card on the QC page, section in the cohort report.
+  `imp-explorer fraction` reads the remap flagstat (`<omic>_<suffix>_remap`: `mapped_fraction`).
+
 - **Subgroups: several group columns in one cohort run** (`--group-col group,subgroup_pd,...`): one analysis per
   column on the samples with a value in it (samples without a value are not part of that column's analysis; also
   with one column), results in `cohort/<column>/`, `--group-order` / `--reference` per column
