@@ -50,7 +50,7 @@ def main(argv=None):
 
 
 NEEDS = {"export": ["pyarrow (Parquet; else TSV.gz)"], "cohort": ["scipy", "matplotlib (report; --no-report without)"],
-         "qc": ["sourmash (only --sourmash)"], "metadata": ["openpyxl (only .xlsx)"],
+         "qc": ["sourmash (only --sourmash)"],
          "run": ["dash", "dash-ag-grid", "plotly", "duckdb", "pyarrow", "scipy"]}
 
 

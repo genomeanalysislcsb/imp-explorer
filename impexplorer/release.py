@@ -49,7 +49,7 @@ def table_path(release, name):
 
 
 PACKAGES = ("pandas", "numpy", "pyarrow", "scipy", "matplotlib", "dash", "dash-ag-grid", "plotly", "duckdb",
-            "openpyxl", "sourmash")
+            "sourmash")
 
 
 def code_commit():
