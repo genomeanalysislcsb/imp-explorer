@@ -22,7 +22,7 @@ found from the data (qc_contaminant_rules, qc_contaminant_load), QC metrics comp
 group against batch (qc_confounding). Rules: impexplorer/qcchecks.py and docs/sample-qc.md.
 
   imp-explorer qc --data release_v0.4 [--flags paper_exclusions.tsv] [--list-layers]
-  imp-explorer qc --data release_v0.4 --group cohort --participant subject --batch mt=mt_plate,mg=mg_flowcell \
+  imp-explorer qc --data release_v0.4 --group-col cohort --participant subject --batch mt=mt_plate,mg=mg_flowcell \
       --habitat gut
 """
 import argparse
@@ -292,7 +292,8 @@ def main(argv=None):
     ap.add_argument("--list-layers", action="store_true", help="only print the layers of the release and stop")
     g = ap.add_argument_group("study checks (qcchecks)")
     g.add_argument("--no-checks", action="store_true", help="skip identity, contaminant, balance and batch checks")
-    g.add_argument("--group", default="group", help="group column for the balance and batch checks  [group]")
+    g.add_argument("--group-col", dest="group", default="group",
+                   help="group column for the balance and batch checks (as in imp-explorer cohort)  [group]")
     g.add_argument("--participant", default="", help="participant column: repeated samples of one person (identity "
                    "check across visits; balance on one median per participant)")
     g.add_argument("--batch", default="", help="library batch column per layer, e.g. 'mt=mt_plate,mg=mg_flowcell' "

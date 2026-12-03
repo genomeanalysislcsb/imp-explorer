@@ -6,7 +6,7 @@
   (rarity-weighted shared species, z per mg, margin own vs other person; check -> WARN, strong check -> FAIL of the mt
   layer), contaminant genera without blanks (mt RNA without DNA, library batch, Salter et al. 2014 kit list minus the
   habitat's genera, low input) with the contaminant load per sample, QC metrics compared between groups (per
-  participant with `--participant`) and group vs batch (Cramér's V). New options `--group`, `--participant`,
+  participant with `--participant`) and group vs batch (Cramér's V). New options `--group-col` (as in `cohort`), `--participant`,
   `--batch`, `--confound`, `--conc`, `--habitat`, `--kit-list`, `--identity-*`, `--no-checks`; tables `qc_identity`,
   `qc_contaminant_rules`, `qc_contaminant_load`, `qc_balance`, `qc_confounding`; new cards on the QC page.
 - cohort: contaminant genera of `imp-explorer qc` are removed from the Kraken2 genus / species layers of their omic

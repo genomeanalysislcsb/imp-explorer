@@ -63,13 +63,13 @@ COVALUX microbiome analysis (A. Cosic, 2026) and use the Kraken2/Bracken genus a
 human reads (*Homo*) are left out first.
 
 ```bash
-imp-explorer qc --data release_v0.4 --group cohort --participant subject \
+imp-explorer qc --data release_v0.4 --group-col cohort --participant subject \
     --batch mt=mt_plate,mg=mg_flowcell --conc mg=dna_ng_ul,mt=rna_ng_ul --habitat gut
 ```
 
 | option | used for |
 | --- | --- |
-| `--group` (default `group`) | balance and confounding checks; batch rule within each group |
+| `--group-col` (default `group`, as in `imp-explorer cohort`) | balance and confounding checks; batch rule within each group |
 | `--participant` | repeated samples of one person: identity across visits, balance on one median per person |
 | `--batch layer=column,...` | contaminant rule *batch*; group vs batch |
 | `--confound col,...` | more columns to check against the group (extraction date, sequencing run) |

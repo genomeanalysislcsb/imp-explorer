@@ -34,7 +34,7 @@ contaminants  Contaminant genera without blanks, from the data, per layer (mg, m
 
 balance       Are the groups sequenced and processed alike? Every QC metric (read pairs, host and rRNA share,
               mapping, high-quality MAGs, contaminant load, identity margin) compared between the groups of
-              --group (Mann-Whitney for two groups, Kruskal-Wallis for more; with --participant on one median per
+              --group-col (Mann-Whitney for two groups, Kruskal-Wallis for more; with --participant on one median per
               participant). Table qc_balance.
 confounding   Group against every batch column (Cramer's V, chi-square p); V >= 0.5 is flagged: a group
               difference and a batch effect cannot be told apart there. Table qc_confounding.
