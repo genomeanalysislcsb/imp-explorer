@@ -33,6 +33,18 @@ Open points that are known but not scheduled. Remove an item when it is done (th
 - **Read processing, left over**: record the host filter method of each run (IMP3 config `filtering.method`;
   `bwa_any` before 3.1.0) next to the host share and mark host shares of `bwa_any` runs in the report; a rule for an
   extreme metatranscriptome / metagenome library ratio; Deacon's per-step summaries once IMP3 keeps them in the logs.
+- **Gene cluster families (IGUA)** (decided 2026-12-11): once IMP3 writes GECCO clusters (branch `metat-ncrna`), group
+  the clusters of all samples into gene cluster families with [IGUA](https://github.com/zellerlab/IGUA) (Larralde et
+  al., NAR, doi:10.1093/nar/gkag975; GenBank clusters with CDS as input, MMseqs2, no Pfam needed; bioconda `igua`,
+  GPL-3): family table, representative proteins and compositions as release tables; presence, metaG abundance and
+  metaT expression per family and group in the cohort, like the other features; a page in the app. Add igua (and
+  MMseqs2) to the environment.
+- **Virus and plasmid bins** (IMP3 branch `mge-binning`): read the bin type column (`MAG`, `virus`, `plasmid`), show
+  them apart from the MAGs (MAG page, abundance per type), contig origin of features.
+- **Regulatory sRNA features** (sRNA-IMP branch `regulatory-srna`; Papenfort, *Nat. Rev. Microbiol.* 25:24–37, 2027,
+  doi:10.1038/s41579-026-01353-4): import `<s>.loci.tsv` (context, terminator,
+  chaperones of the bin) and the regulator categories (`cohort.sRNA.regulators.*`) into the sRNA layer and show them
+  on the sRNA page.
 - **smORFs across samples** (moved here from the IMP3 smORF module): read `imp/<sample>/Analysis/smORF/` of the
   cohort (smORF faa / table / read counts), cluster all smORFs with MMseqs2 at 100 % and 95 % identity and coverage,
   presence per sample and group, core / singleton numbers, length distributions per group, read support (MG only /
