@@ -174,6 +174,13 @@ def qc(base, sample):
         add(ass, "contigs_ge_1kb", int((L >= 1000).sum()))
         add(ass, "n50", L[cs >= L.sum() / 2].iloc[0] if len(L) else None)
         add(ass, "longest_contig", L.iloc[0] if len(L) else None)
+    # contig taxonomy (imp3 contigtax): share of the contigs and bp classified, overall and per rank
+    st = table(find(base, "Analysis/taxonomy/mmseqs2/%s.mmseqs2.contig.stats.tsv" % ass))
+    if {"level", "contigs_pct", "bp_pct"} <= set(st.columns):
+        for _, r in st.iterrows():
+            if r["level"] != "all":
+                add(ass, "contigtax:%s:contigs_pct" % r["level"], r["contigs_pct"])
+                add(ass, "contigtax:%s:bp_pct" % r["level"], r["bp_pct"])
     return pd.DataFrame(rows, columns=TABLES["qc"]["columns"]) if rows else empty("qc")
 
 
@@ -447,10 +454,18 @@ def functions(base, sample, dbs=DEFAULT_FUNCTION_DBS):
 
 
 # ----------------------------------------------------------------------------- one sample
+# IMP3's contig taxonomy (imp3 contigtax): MMseqs2 LCA table of the assembly, same format as easy-taxonomy's _lca.tsv
+IMP3_CONTIGTAX = os.path.join("Analysis", "taxonomy", "mmseqs2", "{omic}.mmseqs2.contig.lca.tsv.gz")
+
+
 def contig_taxonomy_rows(pattern, base, sample, folder=None):
     """contig taxonomy of the sample's assembly from a file pattern ({sample}, {folder}, {omic}; omic = the reads
-    counted on the contigs, mg and mt of the run); -> DataFrame in the taxonomy model, notes"""
+    counted on the contigs, mg and mt of the run); pattern 'auto' = IMP3's own output (imp3 contigtax,
+    <sample>/Analysis/taxonomy/mmseqs2/<assembly>.mmseqs2.contig.lca.tsv.gz). -> DataFrame in the taxonomy model, notes"""
     rows, notes = [], []
+    auto = pattern == "auto"
+    if auto:
+        pattern = os.path.join(base.replace("{", "{{").replace("}", "}}"), IMP3_CONTIGTAX)
     for o in omics_present(base) or OMICS:
         p = pattern.format(sample=sample, folder=folder or os.path.basename(base.rstrip("/")), omic=o)
         hit = find("", p)
@@ -463,7 +478,7 @@ def contig_taxonomy_rows(pattern, base, sample, folder=None):
         rows += r
         notes.append(n)
     if not rows:
-        return empty("taxonomy"), notes
+        return empty("taxonomy"), ([] if auto else notes)
     df = pd.DataFrame(rows, columns=["sample_id", "omic", "source", "rank", "taxon", "taxid", "reads"])
     df = df.groupby(["sample_id", "omic", "source", "rank", "taxon", "taxid"], as_index=False)["reads"].sum()
     df["rel_abundance"] = df["reads"] / df.groupby(["omic", "rank"])["reads"].transform("sum")
@@ -473,9 +488,9 @@ def contig_taxonomy_rows(pattern, base, sample, folder=None):
 def read_sample(base, sample, function_dbs=DEFAULT_FUNCTION_DBS, kraken_db=None, contig_tax=None):
     tax = taxonomy(base, sample, kraken_db=kraken_db)
     notes = []
-    if contig_tax:
+    if contig_tax and contig_tax != "none":
         ct, notes = contig_taxonomy_rows(contig_tax, base, sample)
-        notes = notes or ["contig taxonomy: no LCA table found"]
+        notes = notes or ([] if contig_tax == "auto" else ["contig taxonomy: no LCA table found"])
         if len(ct):
             tax = pd.concat([tax, ct], ignore_index=True) if len(tax) else ct
     return {"qc": qc(base, sample), "taxonomy": tax, "bins": bins(base, sample),

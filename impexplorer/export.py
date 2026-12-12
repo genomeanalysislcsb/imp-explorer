@@ -117,10 +117,12 @@ def main(argv=None):
     ap.add_argument("--kraken-db", default="", help="Kraken2 database of a rerun: read "
                     "Analysis/taxonomy/bracken_<db>/<omic>/<omic>.combined.<rank>.bracken instead of IMP3's Bracken "
                     "output, e.g. k2_gtdb_genome_reps_20250609  [IMP3 output]")
-    ap.add_argument("--contig-taxonomy", default="", help="mmseqs2 easy-taxonomy LCA table of each sample's contigs "
-                    "(GTDB): file pattern with {folder} (sample folder name), {sample} and {omic}, e.g. "
+    ap.add_argument("--contig-taxonomy", default="auto", help="mmseqs2 LCA table of each sample's contigs (GTDB): "
+                    "'auto' = IMP3's own (imp3 contigtax: Analysis/taxonomy/mmseqs2/<assembly>.mmseqs2.contig.lca.tsv.gz, "
+                    "where present), 'none', or a file pattern with {folder} (sample folder name), {sample} and {omic}, "
+                    "e.g. "
                     "'/path/contigs/{folder}/{folder}.{omic}.GTDB_lca.tsv'; taxa weighted by the reads on the contigs "
-                    "-> taxonomy source mmseqs2_gtdb (cohort layers contig.<rank>.<omic>)")
+                    "-> taxonomy source mmseqs2_gtdb (cohort layers contig.<rank>.<omic>)  [auto]")
     ap.add_argument("--format", choices=("auto", "parquet", "tsv"), default="auto")
     ap.add_argument("--threads", type=int, default=4)
     a = ap.parse_args(argv)

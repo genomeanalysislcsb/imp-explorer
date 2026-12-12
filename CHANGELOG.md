@@ -2,6 +2,11 @@
 
 ## unreleased
 
+- **Contig taxonomy from IMP3** (`imp3 contigtax`): `export` and `fraction` read each sample's
+  `Analysis/taxonomy/mmseqs2/<assembly>.mmseqs2.contig.lca.tsv.gz` without a pattern (`--contig-taxonomy auto`, the
+  new default; `none` switches it off; a pattern still reads older runs). The classified share of contigs and bp,
+  overall and per rank (`<assembly>.mmseqs2.contig.stats.tsv`), goes to the qc table (omic = assembly, metrics
+  `contigtax:<level>:contigs_pct` / `bp_pct`).
 - QC fixes from the COVALUX comparison (Amar Cosic): the lineage of rare genera (plants, eukaryotic microbes in a
   few samples) is read from the reports of samples that have them, and a genus still without a lineage is a suspect,
   not a contaminant, by `rna_no_dna`; `batch` alone makes no suspect when the batch column is confounded with the

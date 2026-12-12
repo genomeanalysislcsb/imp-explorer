@@ -1848,3 +1848,41 @@ def test_write_release_mixed_types(tmp_path):
     write_release(str(tmp_path / "rel"), [("g2", {name: a}, {}), ("g4", {name: b}, {})])
     t = read_table(str(tmp_path / "rel"), tab)
     assert len(t) == 4 and set(t["group_col"]) == {"g2", "g4"}
+
+
+def test_contig_taxonomy_imp3_auto(tmp_path):
+    """export finds IMP3's own contig taxonomy (imp3 contigtax) without a pattern; 'none' switches it off; the
+    classified shares of Analysis/taxonomy/mmseqs2/<ass>.mmseqs2.contig.stats.tsv go to the qc table"""
+    import gzip
+    root = make_fixture.main(str(tmp_path), n=6)
+    folders = sorted(os.listdir(root))
+    with_ct = folders[:3]
+    for f in with_ct:
+        base = os.path.join(root, f)
+        ass = imp3.assembly_prefix(base)
+        rc = imp3.contig_reads(base, "mg")
+        d = os.path.join(base, "Analysis", "taxonomy", "mmseqs2")
+        os.makedirs(d)
+        with gzip.open(os.path.join(d, "%s.mmseqs2.contig.lca.tsv.gz" % ass), "wt") as fh:
+            for j, c in enumerate(sorted(rc)):
+                g = ("Blautia A", "Faecousia")[j % 2]
+                fh.write("%s\t1\tgenus\t%s\t1\t1\t1\t1.0\td_Bacteria;p_Bacillota;g_%s\n" % (c, g, g))
+        with open(os.path.join(d, "%s.mmseqs2.contig.stats.tsv" % ass), "w") as fh:
+            fh.write("sample\tassembly\tlevel\tcontigs\tcontigs_pct\tbp\tbp_pct\n")
+            fh.write("%s\t%s\tall\t10\t100.0\t1000\t100.0\n" % (f, ass))
+            fh.write("%s\t%s\tclassified\t9\t90.0\t980\t98.0\n" % (f, ass))
+            fh.write("%s\t%s\tgenus\t8\t80.0\t900\t90.0\n" % (f, ass))
+    rel = tmp_path / "release"
+    assert export.main(["--imp-root", root, "--out", str(rel), "--threads", "2"]) == 0
+    tax = read_table(str(rel), "taxonomy")
+    ct = tax[tax["source"] == "mmseqs2_gtdb"]
+    assert ct["sample_id"].nunique() == 3 and set(ct["omic"]) <= {"mg", "mt"}
+    assert set(ct[ct["rank"] == "genus"]["taxon"]) == {"Blautia_A", "Faecousia"}
+    qc = read_table(str(rel), "qc")
+    m = qc[qc["metric"] == "contigtax:classified:contigs_pct"]
+    assert len(m) == 3 and set(m["value"].astype(float)) == {90.0}
+    assert len(qc[qc["metric"] == "contigtax:genus:bp_pct"]) == 3
+    assert read_manifest(str(rel))["sources"]["contig_taxonomy"] == "auto"
+    rel2 = tmp_path / "release_none"
+    assert export.main(["--imp-root", root, "--out", str(rel2), "--threads", "2", "--contig-taxonomy", "none"]) == 0
+    assert (read_table(str(rel2), "taxonomy")["source"] == "mmseqs2_gtdb").sum() == 0

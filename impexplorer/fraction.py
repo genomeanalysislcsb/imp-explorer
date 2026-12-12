@@ -170,8 +170,9 @@ def main(argv=None):
     ap.add_argument("--function-dbs", default="", help="Mantis databases  [those of the release]")
     ap.add_argument("--kraken-db", default=None, help="Kraken2 database of a rerun (as for export)  [the release's "
                     "kraken_db]")
-    ap.add_argument("--contig-taxonomy", default="", help="mmseqs2 LCA table of the fraction's contigs (as for "
-                    "export), e.g. '/path/imp_ext_mg/contigs/{folder}ext/{folder}ext.{omic}.GTDB_lca.tsv'")
+    ap.add_argument("--contig-taxonomy", default="auto", help="mmseqs2 LCA table of the fraction's contigs (as for "
+                    "export): 'auto' (IMP3's imp3 contigtax output), 'none', or a pattern, e.g. "
+                    "'/path/imp_ext_mg/contigs/{folder}ext/{folder}ext.{omic}.GTDB_lca.tsv'  [auto]")
     ap.add_argument("--format", choices=("auto", "parquet", "tsv"), default="auto")
     ap.add_argument("--threads", type=int, default=4)
     a = ap.parse_args(argv)

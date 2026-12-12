@@ -55,9 +55,14 @@ per rank, the reads mapped to the contigs assigned at that rank or below. Pass t
 `{folder}` (the sample folder), `{sample}` and `{omic}`:
 
 ```bash
+imp-explorer fraction --data release --imp-root /path/IMP/imp_ext_mg --suffix ext
+# older runs without imp3 contigtax: a pattern
 imp-explorer fraction --data release --imp-root /path/IMP/imp_ext_mg --suffix ext \
   --contig-taxonomy '/path/IMP/imp_ext_mg/contigs/{folder}ext/{folder}ext.{omic}.GTDB_lca.tsv'
 ```
+
+Runs with IMP3's contig taxonomy (`imp3 contigtax`) need no option: `--contig-taxonomy auto` (default) reads
+`Analysis/taxonomy/mmseqs2/<assembly>.mmseqs2.contig.lca.tsv.gz`; `none` leaves it out.
 
 Contig names are matched to the read counts exactly, or by their last `_` field (`SBHC01_merged_C0000100779` vs
 `C0000100779`). The profile is taxonomy source `mmseqs2_gtdb`, cohort layers `contig.genus.mg_ext` etc.; `export`
