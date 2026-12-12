@@ -31,7 +31,7 @@ from .export import derive_ids, read_id_map
 from .readers import imp3
 from .release import read_manifest, read_table, write_table
 
-TABLES_ = ("qc", "taxonomy", "bins", "bin_abundance", "functions")
+TABLES_ = ("qc", "taxonomy", "bins", "bin_abundance", "functions", "smorfs")
 
 
 def say(msg):
@@ -72,6 +72,8 @@ def rename(res, sample, suffix):
             d["omic"] = d["omic"].astype(str).map(ren)
         if "bin_id" in d.columns:
             d["bin_id"] = d["bin_id"].astype(str).str.replace("%s:" % sample, "%s:%s:" % (sample, suffix), n=1)
+        if k == "smorfs" and len(d):                  # smORFs of the fraction's own assembly
+            d["fraction"] = suffix
         out[k] = d
     return out
 
@@ -127,12 +129,12 @@ def remap_mapping(base, sample, suffix):
 
 
 def _one(args):
-    sid, base, dbs, suffix, remap_only, kdb, ctax = args
+    sid, base, dbs, suffix, remap_only, kdb, ctax, sprefix, skeep = args
     try:
         out = {k: pd.DataFrame() for k in TABLES_}
         omics = []
         if not remap_only and os.path.isdir(os.path.join(base, "Stats")):
-            res = imp3.read_sample(base, sid, dbs, kdb, ctax)
+            res = imp3.read_sample(base, sid, dbs, kdb, ctax, sprefix, skeep)
             out = rename(res, sid, suffix)
             omics = ["%s_%s" % (o, suffix) for o in res["_omics"]]
             for n in res.get("_notes", []):
@@ -173,6 +175,9 @@ def main(argv=None):
     ap.add_argument("--contig-taxonomy", default="auto", help="mmseqs2 LCA table of the fraction's contigs (as for "
                     "export): 'auto' (IMP3's imp3 contigtax output), 'none', or a pattern, e.g. "
                     "'/path/imp_ext_mg/contigs/{folder}ext/{folder}ext.{omic}.GTDB_lca.tsv'  [auto]")
+    ap.add_argument("--smorfs", choices=("all", "supported", "validated", "none"), default=None,
+                    help="smORFs of the fraction's assembly (as for export)  [the release's choice]")
+    ap.add_argument("--protein-prefix", default=None, help="smORF protein id prefix  [the release's]")
     ap.add_argument("--format", choices=("auto", "parquet", "tsv"), default="auto")
     ap.add_argument("--threads", type=int, default=4)
     a = ap.parse_args(argv)
@@ -193,7 +198,11 @@ def main(argv=None):
     rel_ids = set(smp["sample_id"])
     kdb = a.kraken_db if a.kraken_db is not None else man.get("sources", {}).get("kraken_db", "")
     kdb = None if kdb in ("", "IMP3 output") else kdb
-    jobs = [(sid, base, dbs, a.suffix, a.remap_only, kdb, a.contig_taxonomy or None) for sid, (_, base) in zip(ids, found) if sid in rel_ids]
+    src = man.get("sources", {})
+    sprefix = a.protein_prefix or src.get("protein_prefix", "PROT")
+    skeep = a.smorfs or src.get("smorfs", "all")
+    jobs = [(sid, base, dbs, a.suffix, a.remap_only, kdb, a.contig_taxonomy or None, sprefix, skeep)
+            for sid, (_, base) in zip(ids, found) if sid in rel_ids]
     unknown = sorted(set(ids) - rel_ids)
     if unknown:
         say("%d folders are not samples of the release (left out; check --id-*): %s"
@@ -220,6 +229,8 @@ def main(argv=None):
         old = read_table(a.data, k)
         if "omic" in old.columns:
             old = old[~old["omic"].astype(str).isin(new)]
+        if k == "smorfs" and len(old) and "fraction" in old.columns and parts[k]:
+            old = old[old["fraction"].astype(str) != a.suffix]      # this fraction's smORFs are replaced
         if k == "bins" and len(old) and parts[k]:      # bins have no omic: those of this fraction by their id, only
             # when this run brings bins (a --remap-only run of mt_ext must not drop the mg_ext bins of the same suffix)
             old = old[~old["bin_id"].astype(str).str.contains(":%s:" % a.suffix, regex=False)]

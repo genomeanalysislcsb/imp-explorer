@@ -14,7 +14,8 @@ from .stats import clr, column_kind, is_missing
 GLOBAL_MAPS = re.compile(r"^(ko|map)01[12]\d\d$")       # KEGG global / overview maps: not tested
 TAX_SOURCE = {"kraken": "kraken2_bracken", "motus": "motus", "contig": "mmseqs2_gtdb"}
 LAYER_LABEL = {"kraken": "Kraken2/Bracken", "motus": "mOTUs", "contig": "contigs (MMseqs2, GTDB)", "mag": "MAGs (GTDB)", "kegg_module": "KEGG module",
-               "kegg_pathway": "KEGG pathway", "kegg_ko": "KEGG KO", "cazy": "CAZy", "enzyme_ec": "EC", "pfam": "Pfam", "cog": "COG"}
+               "kegg_pathway": "KEGG pathway", "kegg_ko": "KEGG KO", "cazy": "CAZy", "enzyme_ec": "EC", "pfam": "Pfam", "cog": "COG",
+               "smorf_gmsc_family": "smORF GMSC family", "smorf_pfam": "smORF Pfam"}
 OMIC = {"mg": "metagenome", "mt": "metatranscriptome"}
 
 # per-sample metrics: name -> (label, unit/scale note); computed in Cohort.metrics_table

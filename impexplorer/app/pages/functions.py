@@ -13,7 +13,8 @@ from ._common import (HEAT_COLS, HEAT_ROWS, HEAT_VALUES, OMIC_COLOR, box_by_grou
                       matrix, qc_filter, selection)
 
 DB_LABEL = {"kegg_ko": "KEGG orthologs", "kegg_module": "KEGG modules", "kegg_pathway": "KEGG pathways",
-            "cazy": "CAZymes", "enzyme_ec": "EC numbers", "pfam": "Pfam domains", "cog": "COGs"}
+            "cazy": "CAZymes", "enzyme_ec": "EC numbers", "pfam": "Pfam domains", "cog": "COGs",
+            "smorf_gmsc_family": "smORF families (GMSC)", "smorf_pfam": "Pfam domains of smORFs"}
 
 
 def load(data, db, omic, samples):

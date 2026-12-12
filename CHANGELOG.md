@@ -2,6 +2,13 @@
 
 ## unreleased
 
+- **smORFs** (`imp3 smorf`): new table `smorfs`, one row per smORF and sample (`Analysis/smORF/<sample>.smorf_table.tsv`):
+  protein id `<prefix>_<16 hex of the protein's MD5>` (the same protein has the same id in every sample, as in the
+  study's protein database; `--protein-prefix`, e.g. EXPO), MAG (`bin_id`), start / RBS status, metaproteomics status,
+  Pfam, closest GMSC sequence, mg / mt reads and support. `--smorfs all|supported|validated|none` (default all).
+  Reads per GMSC family (`gmsc_class` family) and per Pfam domain of the smORFs go to `functions` as databases
+  `smorf_gmsc_family` and `smorf_pfam`, so the Functions page and cohort layers (`smorf_gmsc_family.mg` ...) work
+  for smORFs. `fraction` adds the smORFs of a fraction's own assembly with `fraction` = suffix.
 - **Contig taxonomy from IMP3** (`imp3 contigtax`): `export` and `fraction` read each sample's
   `Analysis/taxonomy/mmseqs2/<assembly>.mmseqs2.contig.lca.tsv.gz` without a pattern (`--contig-taxonomy auto`, the
   new default; `none` switches it off; a pattern still reads older runs). The classified share of contigs and bp,

@@ -104,6 +104,21 @@ TABLES = {
         "keys": ["batch"],
         "columns": ["batch", "levels", "n", "cramers_v", "p", "flag"],
     },
+    "smorfs": {
+        "doc": "small ORFs of each sample's assembly (imp3 smorf, Analysis/smORF/<sample>.smorf_table.tsv): IMP3 CDS "
+               "<= 100 aa (set imp3) and new ones in intergenic regions; protein_id = <prefix>_<16 hex of the MD5 of "
+               "the protein> (the same protein has the same id in every sample, as in the study's protein database); "
+               "bin_id when the contig is in a MAG; start / RBS status, metaproteomics status (predicted / validated), "
+               "Pfam, closest GMSC sequence (gmsc_class family / homolog); reads of the sample's mg / mt on the smORF "
+               "(featureCounts, fragments) and the support class. fraction = '' for the main release, the suffix "
+               "for a fraction's own assembly (imp-explorer fraction). GMSC families and Pfam domains of the smORFs "
+               "also go to the functions table (db smorf_gmsc_family, smorf_pfam)",
+        "keys": ["sample_id", "fraction", "smorf_id"],
+        "columns": ["sample_id", "fraction", "smorf_id", "protein_id", "bin_id", "contig", "start", "end", "strand",
+                    "length_aa", "set", "region", "start_status", "rbs_status", "rbs_motif", "status",
+                    "unique_peptides", "pfam", "gmsc_class", "gmsc_family", "gmsc_identity", "gmsc_quality",
+                    "mg_reads", "mt_reads", "support"],
+    },
 }
 
 MIMAG = (("high", 90, 5), ("medium", 50, 10))      # (tier, min completeness, max contamination)

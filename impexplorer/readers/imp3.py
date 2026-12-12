@@ -458,6 +458,75 @@ def functions(base, sample, dbs=DEFAULT_FUNCTION_DBS):
 IMP3_CONTIGTAX = os.path.join("Analysis", "taxonomy", "mmseqs2", "{omic}.mmseqs2.contig.lca.tsv.gz")
 
 
+# ----------------------------------------------------------------------------- smORFs (imp3 smorf)
+SMORF_NUM = ("start", "end", "length_aa", "unique_peptides", "gmsc_identity", "mg_reads", "mt_reads")
+
+
+def _fasta(path):
+    seqs, name, buf = {}, None, []
+    for line in text(path).splitlines():
+        if line.startswith(">"):
+            if name is not None:
+                seqs[name] = "".join(buf)
+            name, buf = line[1:].split()[0], []
+        elif line.strip():
+            buf.append(line.strip())
+    if name is not None:
+        seqs[name] = "".join(buf)
+    return seqs
+
+
+def protein_id(seq, prefix):
+    """<prefix>_<16 hex of the MD5 of the protein> (first residue M, no trailing *, upper case: as the study's
+    protein database, build_protein_db.py)"""
+    import hashlib
+    s = ("M" + seq[1:]).rstrip("*").upper() if seq else ""
+    return "%s_%s" % (prefix, hashlib.md5(s.encode()).hexdigest()[:16]) if s else ""
+
+
+def smorfs(base, sample, prefix="PROT", keep="all"):
+    """smORF table of the sample (imp3 smorf) -> (smorfs DataFrame, function rows of db smorf_gmsc_family and
+    smorf_pfam: reads of mg / mt per GMSC family (gmsc_class 'family' only) and per Pfam domain, a smORF with several
+    domains split evenly). keep: all | supported (support not 'none') | validated (metaproteomics) | none"""
+    if keep == "none":
+        return empty("smorfs"), []
+    t = table(find(base, "Analysis/smORF/*.smorf_table.tsv"))
+    if t.empty or "smORF" not in t.columns:
+        return empty("smorfs"), []
+    t = t.rename(columns={"smORF": "smorf_id"})
+    seqs = _fasta(find(base, "Analysis/smORF/*.smorf.faa"))
+    t["protein_id"] = [protein_id(seqs.get(i, ""), prefix) for i in t["smorf_id"]]
+    c2b = contig2bin(base)
+    t["bin_id"] = [("%s:%s" % (sample, c2b[c])) if c in c2b else "" for c in t["contig"]]
+    t["sample_id"], t["fraction"] = sample, ""
+    for c in TABLES["smorfs"]["columns"]:
+        if c not in t.columns:
+            t[c] = ""
+    for c in SMORF_NUM:
+        t[c] = num(t[c])
+    fun = []
+    for o in OMICS:
+        r = t["%s_reads" % o]
+        if not (r > 0).any():
+            continue
+        fam = t[(t["gmsc_class"] == "family") & (t["gmsc_family"] != "") & (r > 0)]
+        if len(fam):
+            g = fam.groupby("gmsc_family")["%s_reads" % o].sum()
+            fun += [(sample, o, "smorf_gmsc_family", f, float(v)) for f, v in g.items() if v > 0]
+        pf = t[(t["pfam"] != "") & (r > 0)][["pfam", "%s_reads" % o]]
+        acc = {}
+        for p, v in zip(pf["pfam"], pf["%s_reads" % o]):
+            dom = [x for x in p.split(",") if x]
+            for d in dom:
+                acc[d] = acc.get(d, 0.0) + v / len(dom)
+        fun += [(sample, o, "smorf_pfam", d, v) for d, v in acc.items() if v > 0]
+    if keep == "supported":
+        t = t[t["support"].isin(["MG+MT", "MG only", "MT only"])]
+    elif keep == "validated":
+        t = t[t["status"] == "validated"]
+    return t[TABLES["smorfs"]["columns"]].reset_index(drop=True), fun
+
+
 def contig_taxonomy_rows(pattern, base, sample, folder=None):
     """contig taxonomy of the sample's assembly from a file pattern ({sample}, {folder}, {omic}; omic = the reads
     counted on the contigs, mg and mt of the run); pattern 'auto' = IMP3's own output (imp3 contigtax,
@@ -485,8 +554,14 @@ def contig_taxonomy_rows(pattern, base, sample, folder=None):
     return df[TABLES["taxonomy"]["columns"]], notes
 
 
-def read_sample(base, sample, function_dbs=DEFAULT_FUNCTION_DBS, kraken_db=None, contig_tax=None):
+def read_sample(base, sample, function_dbs=DEFAULT_FUNCTION_DBS, kraken_db=None, contig_tax=None,
+                smorf_prefix="PROT", smorf_keep="all"):
     tax = taxonomy(base, sample, kraken_db=kraken_db)
+    sm, sm_fun = smorfs(base, sample, smorf_prefix, smorf_keep)
+    fun = functions(base, sample, function_dbs)
+    if sm_fun:
+        sf = pd.DataFrame(sm_fun, columns=TABLES["functions"]["columns"])
+        fun = pd.concat([fun, sf], ignore_index=True) if len(fun) else sf
     notes = []
     if contig_tax and contig_tax != "none":
         ct, notes = contig_taxonomy_rows(contig_tax, base, sample)
@@ -494,6 +569,6 @@ def read_sample(base, sample, function_dbs=DEFAULT_FUNCTION_DBS, kraken_db=None,
         if len(ct):
             tax = pd.concat([tax, ct], ignore_index=True) if len(tax) else ct
     return {"qc": qc(base, sample), "taxonomy": tax, "bins": bins(base, sample),
-            "bin_abundance": bin_abundance(base, sample), "functions": functions(base, sample, function_dbs),
+            "bin_abundance": bin_abundance(base, sample), "functions": fun, "smorfs": sm,
             "_omics": omics_present(base), "_notes": ["contig taxonomy " + n if not n.startswith("contig") else n
                                                       for n in notes]}

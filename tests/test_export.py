@@ -1886,3 +1886,81 @@ def test_contig_taxonomy_imp3_auto(tmp_path):
     rel2 = tmp_path / "release_none"
     assert export.main(["--imp-root", root, "--out", str(rel2), "--threads", "2", "--contig-taxonomy", "none"]) == 0
     assert (read_table(str(rel2), "taxonomy")["source"] == "mmseqs2_gtdb").sum() == 0
+
+
+def _smorf_fixture(base, name, contigs, extra_seq="MKKLLV"):
+    """an imp3 smorf output for a fixture sample: 4 smORFs on the first contigs (one with a Pfam pair, two GMSC
+    families, one homolog), protein MAAAAA shared by all samples"""
+    d = os.path.join(base, "Analysis", "smORF")
+    os.makedirs(d, exist_ok=True)
+    cols = ["smORF", "sample", "set", "found_by", "copies", "contig", "start", "end", "strand", "length_aa",
+            "region", "start_status", "rbs_status", "rbs_motif", "rbs_spacer", "imp3_locus_tag", "status",
+            "unique_peptides", "overlaps", "pfam", "gmsc_class", "gmsc_family", "gmsc_identity", "gmsc_coverage",
+            "gmsc_quality", "gmsc_habitat", "gmsc_taxonomy", "gmsc_cdd", "mg_reads", "mt_reads", "support"]
+    rows = [("1", "imp3", "PF00001,PF00002", "family", "GMSC10.90AA.000_000_001", "validated", "4.00", "2.00", "MG+MT"),
+            ("2", "new", "", "family", "GMSC10.90AA.000_000_002", "predicted", "3.00", "0.00", "MG only"),
+            ("3", "new", "", "homolog", "GMSC10.90AA.000_000_003", "predicted", "1.00", "0.00", "MG only"),
+            ("4", "new", "", "", "", "predicted", "0.00", "0.00", "none")]
+    seqs = {"1": "MAAAAA*", "2": extra_seq, "3": "MCCCCC", "4": "MDDDDD"}
+    with open(os.path.join(d, "%s.smorf_table.tsv" % name), "w") as fh, \
+            open(os.path.join(d, "%s.smorf.faa" % name), "w") as fa:
+        fh.write("\t".join(cols) + "\n")
+        for k, (i, st, pf, gc, gf, status, mg, mt, sup) in enumerate(rows):
+            sid = "%s_smORF_%s" % (name, i)
+            v = dict(smORF=sid, sample=name, set=st, contig=contigs[k], start="100", end="118", strand="+",
+                     length_aa="6", status=status, unique_peptides="1" if status == "validated" else "0", pfam=pf,
+                     gmsc_class=gc, gmsc_family=gf, gmsc_identity="95.0" if gc else "", mg_reads=mg, mt_reads=mt,
+                     support=sup)
+            fh.write("\t".join(v.get(c, "") for c in cols) + "\n")
+            fa.write(">%s %s:100-118(+) set=%s\n%s\n" % (sid, contigs[k], st, seqs[i]))
+
+
+def test_smorfs(tmp_path):
+    """imp3 smorf output -> smorfs table (protein ids shared across samples, bin ids, numbers), functions rows
+    smorf_gmsc_family (class family only) and smorf_pfam (domains split); --smorfs supported / none; fraction"""
+    root = make_fixture.main(str(tmp_path), n=6)
+    folders = sorted(os.listdir(root))
+    for f in folders[:2]:
+        base = os.path.join(root, f)
+        c2b = imp3.contig2bin(base)
+        binned = [c for c in sorted(c2b)][:2]
+        unbinned = [c for c in sorted(imp3.contig_reads(base, "mg")) if c not in c2b][:2]
+        _smorf_fixture(base, f, binned + unbinned)
+    rel = tmp_path / "release"
+    assert export.main(["--imp-root", root, "--out", str(rel), "--threads", "2", "--protein-prefix", "EXPO"]) == 0
+    sm = read_table(str(rel), "smorfs")
+    assert len(sm) == 8 and sm["sample_id"].nunique() == 2 and set(sm["fraction"].fillna("")) == {""}
+    p1 = sm[sm["smorf_id"].str.endswith("_smORF_1")]["protein_id"]
+    assert p1.nunique() == 1 and p1.iloc[0].startswith("EXPO_") and len(p1.iloc[0]) == 21
+    assert p1.iloc[0] == imp3.protein_id("MAAAAA", "EXPO")                      # trailing * ignored
+    assert sm["bin_id"].fillna("").astype(str).str.contains(":").sum() == 4
+    assert pd.to_numeric(sm["mg_reads"]).sum() == 16
+    fun = read_table(str(rel), "functions")
+    fam = fun[fun["db"] == "smorf_gmsc_family"]
+    assert set(fam["feature"]) == {"GMSC10.90AA.000_000_001", "GMSC10.90AA.000_000_002"}    # homolog left out
+    assert set(fam[fam["omic"] == "mt"]["feature"]) == {"GMSC10.90AA.000_000_001"}
+    pf = fun[(fun["db"] == "smorf_pfam") & (fun["omic"] == "mg")]
+    assert set(pf["feature"]) == {"PF00001", "PF00002"} and set(pd.to_numeric(pf["reads"])) == {2.0}
+    m = read_manifest(str(rel))
+    assert m["sources"]["smorfs"] == "all" and m["sources"]["protein_prefix"] == "EXPO"
+    rel2 = tmp_path / "release_sup"
+    assert export.main(["--imp-root", root, "--out", str(rel2), "--threads", "2", "--smorfs", "supported"]) == 0
+    sm2 = read_table(str(rel2), "smorfs")
+    assert len(sm2) == 6 and "none" not in set(sm2["support"])
+    assert len(read_table(str(rel2), "functions").query("db == 'smorf_pfam'")) == 8    # 2 samples x 2 domains x mg, mt
+    rel3 = tmp_path / "release_none"
+    assert export.main(["--imp-root", root, "--out", str(rel3), "--threads", "2", "--smorfs", "none"]) == 0
+    assert len(read_table(str(rel3), "smorfs")) == 0
+    # fraction with its own assembly: smORFs added with fraction 'ext', the main ones kept; a rerun replaces them
+    from impexplorer import fraction
+    import shutil
+    ext = tmp_path / "imp_ext"
+    ids = sorted(read_table(str(rel), "samples")["sample_id"].astype(str))
+    for i, sid in enumerate(ids[:2]):
+        shutil.copytree(os.path.join(root, folders[i]), ext / sid)
+    for _ in range(2):
+        assert fraction.main(["--data", str(rel), "--imp-root", str(ext), "--threads", "2"]) == 0
+        sm = read_table(str(rel), "smorfs")
+        assert (sm["fraction"].fillna("") == "").sum() == 8 and (sm["fraction"] == "ext").sum() == 8
+        assert sm[sm["fraction"] == "ext"]["bin_id"].astype(str).str.contains(":ext:").sum() == 4
+        assert sm[sm["fraction"] == "ext"]["protein_id"].str.startswith("EXPO_").all()

@@ -21,7 +21,7 @@ import pandas as pd
 from .readers import imp3
 from .release import write_manifest, write_table
 
-TABLE_ORDER = ("qc", "taxonomy", "bins", "bin_abundance", "functions")
+TABLE_ORDER = ("qc", "taxonomy", "bins", "bin_abundance", "functions", "smorfs")
 
 
 def discover(root):
@@ -89,9 +89,9 @@ def read_sheet(path):
 
 
 def _one(args):
-    sid, base, dbs, kdb, ctax = args
+    sid, base, dbs, kdb, ctax, sprefix, skeep = args
     try:
-        return sid, base, imp3.read_sample(base, sid, dbs, kdb, ctax), None
+        return sid, base, imp3.read_sample(base, sid, dbs, kdb, ctax, sprefix, skeep), None
     except Exception as e:                       # one broken sample must not stop the export
         return sid, base, None, "%s: %s" % (type(e).__name__, e)
 
@@ -123,6 +123,11 @@ def main(argv=None):
                     "e.g. "
                     "'/path/contigs/{folder}/{folder}.{omic}.GTDB_lca.tsv'; taxa weighted by the reads on the contigs "
                     "-> taxonomy source mmseqs2_gtdb (cohort layers contig.<rank>.<omic>)  [auto]")
+    ap.add_argument("--smorfs", choices=("all", "supported", "validated", "none"), default="all",
+                    help="smORFs (imp3 smorf) in the smorfs table: all, supported by reads, validated by "
+                         "metaproteomics, or none; the functions rows (smorf_gmsc_family, smorf_pfam) count all  [all]")
+    ap.add_argument("--protein-prefix", default="PROT", help="prefix of the smORF protein ids, as in the study's "
+                    "protein database (build_protein_db.py --prefix), e.g. EXPO  [PROT]")
     ap.add_argument("--format", choices=("auto", "parquet", "tsv"), default="auto")
     ap.add_argument("--threads", type=int, default=4)
     a = ap.parse_args(argv)
@@ -165,7 +170,8 @@ def main(argv=None):
     parts = {k: [] for k in TABLE_ORDER}
     omics, errors = {}, {}
     jobs = list(zip(sheet["sample_id"], sheet["imp_dir"], [dbs] * len(sheet), [a.kraken_db or None] * len(sheet),
-                    [a.contig_taxonomy or None] * len(sheet)))
+                    [a.contig_taxonomy or None] * len(sheet), [a.protein_prefix] * len(sheet),
+                    [a.smorfs] * len(sheet)))
     # 'spawn': fresh worker processes. Forking a process that already runs threads (DuckDB, an app, a test run)
     # can kill the workers (BrokenProcessPool), seen with Python 3.12.
     with cf.ProcessPoolExecutor(max_workers=max(1, a.threads), mp_context=mp.get_context("spawn")) as ex:
@@ -196,6 +202,7 @@ def main(argv=None):
     m = write_manifest(a.out, written, a.study, {"pipeline": "IMP3", "function_dbs": list(dbs),
                                                      "kraken_db": a.kraken_db or "IMP3 output",
                                                      "contig_taxonomy": a.contig_taxonomy,
+                                                     "smorfs": a.smorfs, "protein_prefix": a.protein_prefix,
                                                      "imp_root": os.path.abspath(root) if root and a.paths == "relative"
                                                      else ""},
                        {"failed_samples": errors, "metadata_without_output": unmatched_md})
