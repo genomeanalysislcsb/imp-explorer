@@ -30,6 +30,7 @@ import pandas as pd
 from .export import derive_ids, read_id_map
 from .readers import imp3
 from .release import read_manifest, read_table, write_table
+from .stream import Spool, iter_table
 
 TABLES_ = ("qc", "taxonomy", "bins", "bin_abundance", "functions", "smorfs")
 
@@ -209,35 +210,43 @@ def main(argv=None):
             % (len(unknown), ", ".join(unknown[:10])))
     if not jobs:
         sys.exit("fraction: no folder matches a sample of the release")
-    parts = {k: [] for k in TABLES_}
     omics, errors = {}, {}
-    with cf.ProcessPoolExecutor(max_workers=max(1, a.threads), mp_context=mp.get_context("spawn")) as ex:
-        for i, (sid, res, om, err) in enumerate(ex.map(_one, jobs), 1):
-            if err:
-                errors[sid] = err
-                say("%s: FAILED %s" % (sid, err))
-                continue
-            for k in TABLES_:
-                if len(res[k]):
-                    parts[k].append(res[k])
-            omics[sid] = om
-            say("%d/%d %s: %s" % (i, len(jobs), sid, ", ".join("%s %d" % (k, len(res[k])) for k in TABLES_)))
-    new = sorted({o for v in omics.values() for o in v})
-    if not new:
-        sys.exit("fraction: nothing read (no IMP3 outputs or remapping counts found)")
-    for k in TABLES_:
-        old = read_table(a.data, k)
-        if "omic" in old.columns:
-            old = old[~old["omic"].astype(str).isin(new)]
-        if k == "smorfs" and len(old) and "fraction" in old.columns and parts[k]:
-            old = old[old["fraction"].astype(str) != a.suffix]      # this fraction's smORFs are replaced
-        if k == "bins" and len(old) and parts[k]:      # bins have no omic: those of this fraction by their id, only
-            # when this run brings bins (a --remap-only run of mt_ext must not drop the mg_ext bins of the same suffix)
-            old = old[~old["bin_id"].astype(str).str.contains(":%s:" % a.suffix, regex=False)]
-        add = pd.concat(parts[k], ignore_index=True) if parts[k] else None
-        df = pd.concat([old, add], ignore_index=True) if add is not None and len(old) else (add if add is not None
-                                                                                         else old)
-        write_table(df, a.data, k, a.format)
+    spool = Spool(a.data, a.format)          # this run's rows, written to disk sample by sample
+    out = Spool(a.data, a.format)            # the tables written back: release rows (in batches) + this run's rows
+    try:
+        with cf.ProcessPoolExecutor(max_workers=max(1, a.threads), mp_context=mp.get_context("spawn")) as ex:
+            for i, (sid, res, om, err) in enumerate(ex.map(_one, jobs), 1):
+                if err:
+                    errors[sid] = err
+                    say("%s: FAILED %s" % (sid, err))
+                    continue
+                for k in TABLES_:
+                    spool.add(k, res[k])
+                omics[sid] = om
+                say("%d/%d %s: %s" % (i, len(jobs), sid, ", ".join("%s %d" % (k, len(res[k])) for k in TABLES_)))
+                del res
+        new = sorted({o for v in omics.values() for o in v})
+        if not new:
+            sys.exit("fraction: nothing read (no IMP3 outputs or remapping counts found)")
+        for k in TABLES_:
+            brings = spool.n(k) > 0
+            for old in iter_table(a.data, k):        # the release's rows, in batches: those of this run replaced
+                if "omic" in old.columns:
+                    old = old[~old["omic"].astype(str).isin(new)]
+                if k == "smorfs" and len(old) and "fraction" in old.columns and brings:
+                    old = old[old["fraction"].astype(str) != a.suffix]      # this fraction's smORFs are replaced
+                if k == "bins" and len(old) and brings:   # bins have no omic: those of this fraction by their id, only
+                    # when this run brings bins (a --remap-only run of mt_ext must not drop the mg_ext bins of the
+                    # same suffix)
+                    old = old[~old["bin_id"].astype(str).str.contains(":%s:" % a.suffix, regex=False)]
+                out.add(k, old)
+            for p in spool.parts.get(k, []):
+                out.add(k, pd.read_pickle(p))
+            out.finish(k)
+        tables_of = {k: spool.omics.get(k, set()) for k in TABLES_}
+    finally:
+        spool.close()
+        out.close()
     for o in new:
         smp["has_" + o] = smp["sample_id"].map(lambda s: o in omics.get(s, []))
     write_table(smp, a.data, "samples", a.format)
@@ -249,8 +258,7 @@ def main(argv=None):
         fr[o] = {"label": "%s %s%s" % (label, {"mg": "metagenome", "mt": "metatranscriptome"}.get(base, base),
                                        " (reads on the main assembly)" if o.endswith("_remap") else ""),
                  "source": os.path.abspath(a.imp_root), "samples": sum(1 for v in omics.values() if o in v),
-                 "tables": [k for k in TABLES_ if any(len(p) and "omic" in p.columns and (p["omic"] == o).any()
-                                                      for p in parts[k])],
+                 "tables": [k for k in TABLES_ if o in tables_of[k]],
                  "kraken_db": kdb or "IMP3 output",
                  "contig_taxonomy": a.contig_taxonomy or ""}
     m.setdefault("failed_fraction_samples", {}).update(errors)

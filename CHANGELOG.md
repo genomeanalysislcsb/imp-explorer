@@ -2,6 +2,11 @@
 
 ## unreleased
 
+- `export` and `fraction` write each sample's tables to disk as soon as they are read (new module `stream.py`)
+  and assemble every table at the end piece by piece, instead of keeping all samples in memory (COVALUX P9). Memory
+  of the main process is then about one sample (Expobiome v0.5 with smORFs and contig taxonomy: killed with ~14 GB
+  before). `fraction` reads the release's existing tables in batches. Column types that differ between samples
+  (int / float / text / empty) are unified when the Parquet file is written.
 - `cohort`: default layers include `contig.species.mt` (contig taxonomy at species level for the metatranscriptome;
   only `contig.genus.mt` was in the defaults, while mg and the fractions had genus and species).
 - **smORFs** (`imp3 smorf`): new table `smorfs`, one row per smORF and sample (`Analysis/smORF/<sample>.smorf_table.tsv`):

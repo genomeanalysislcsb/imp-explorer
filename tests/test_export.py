@@ -1964,3 +1964,32 @@ def test_smorfs(tmp_path):
         assert (sm["fraction"].fillna("") == "").sum() == 8 and (sm["fraction"] == "ext").sum() == 8
         assert sm[sm["fraction"] == "ext"]["bin_id"].astype(str).str.contains(":ext:").sum() == 4
         assert sm[sm["fraction"] == "ext"]["protein_id"].str.startswith("EXPO_").all()
+
+
+def test_spool(tmp_path):
+    """tables written piece by piece (export, fraction): column order of the model, rows of all pieces, mixed types
+    between pieces unified (int / float / text / empty), the temporary folder removed"""
+    from impexplorer.release import parquet_ok
+    from impexplorer.stream import Spool, iter_table
+    a = pd.DataFrame({"sample_id": ["A", "A"], "omic": ["mg", "mg"], "db": ["kegg_ko"] * 2, "feature": ["K1", "K2"],
+                      "reads": [1, 2]})
+    b = pd.DataFrame({"reads": [2.5], "feature": [7], "db": ["pfam"], "omic": ["mt"], "sample_id": ["B"]})
+    c = pd.DataFrame({"sample_id": ["C"], "omic": ["mg"], "db": [None], "feature": ["K3"], "reads": [None]})
+    for fmt in ("tsv", "parquet"):
+        if fmt == "parquet" and not parquet_ok():
+            continue
+        out = tmp_path / fmt
+        with Spool(str(out), fmt) as sp:
+            for df in (a, b, c, a.iloc[:0]):
+                sp.add("functions", df)
+            rows, path = sp.finish("functions")
+            sp.add("qc", None)
+            rows_qc, path_qc = sp.finish("qc")
+            assert sp.omics["functions"] == {"mg", "mt"}
+        assert rows == 4 and rows_qc == 0 and os.path.exists(path_qc)
+        assert not [x for x in os.listdir(str(out)) if x.startswith(".spool_")]
+        t = read_table(str(out), "functions")
+        assert list(t.columns) == ["sample_id", "omic", "db", "feature", "reads"] and len(t) == 4
+        assert sorted(t["feature"].astype(str)) == ["7", "K1", "K2", "K3"]
+        assert abs(pd.to_numeric(t["reads"]).sum() - 5.5) < 1e-9
+        assert sum(len(x) for x in iter_table(str(out), "functions", batch_rows=3)) == 4

@@ -85,8 +85,9 @@ def write_manifest(outdir, tables, study, sources, extra=None):
     m = {"release": os.path.basename(os.path.abspath(outdir)), "study": study,
          "created": datetime.datetime.now().isoformat(timespec="seconds"), "impexplorer": __version__,
          "provenance": provenance(),
-         "tables": {k: {"rows": int(len(v)), "file": os.path.basename(p), "doc": TABLES.get(k, {}).get("doc", "")}
-                    for k, (v, p) in tables.items()},
+         "tables": {k: {"rows": int(v if isinstance(v, int) else len(v)), "file": os.path.basename(p),
+                        "doc": TABLES.get(k, {}).get("doc", "")}
+                    for k, (v, p) in tables.items()},     # v: the table, or its number of rows
          "sources": sources}
     m.update(extra or {})
     with open(os.path.join(outdir, "manifest.json"), "w") as fh:

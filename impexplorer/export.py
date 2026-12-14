@@ -20,6 +20,7 @@ import pandas as pd
 
 from .readers import imp3
 from .release import write_manifest, write_table
+from .stream import Spool
 
 TABLE_ORDER = ("qc", "taxonomy", "bins", "bin_abundance", "functions", "smorfs")
 
@@ -167,38 +168,40 @@ def main(argv=None):
     os.makedirs(a.out, exist_ok=True)
     dbs = tuple(x for x in a.function_dbs.split(",") if x)
 
-    parts = {k: [] for k in TABLE_ORDER}
     omics, errors = {}, {}
     jobs = list(zip(sheet["sample_id"], sheet["imp_dir"], [dbs] * len(sheet), [a.kraken_db or None] * len(sheet),
                     [a.contig_taxonomy or None] * len(sheet), [a.protein_prefix] * len(sheet),
                     [a.smorfs] * len(sheet)))
-    # 'spawn': fresh worker processes. Forking a process that already runs threads (DuckDB, an app, a test run)
-    # can kill the workers (BrokenProcessPool), seen with Python 3.12.
-    with cf.ProcessPoolExecutor(max_workers=max(1, a.threads), mp_context=mp.get_context("spawn")) as ex:
-        for i, (sid, base, res, err) in enumerate(ex.map(_one, jobs), 1):
-            if err:
-                errors[sid] = err
-                print("[export] %s: FAILED %s" % (sid, err), file=sys.stderr)
-                continue
-            for k in TABLE_ORDER:
-                if len(res[k]):
-                    parts[k].append(res[k])
-            omics[sid] = res["_omics"]
-            print("[export] %d/%d %s: %s" % (i, len(jobs), sid, ", ".join(
-                "%s %d" % (k, len(res[k])) for k in TABLE_ORDER)), file=sys.stderr)
-            for n in res.get("_notes", []):
-                print("[export]   %s: %s" % (sid, n), file=sys.stderr)
+    spool = Spool(a.out, a.format)          # each sample's tables go to disk at once (memory: one sample, not all)
+    try:
+        # 'spawn': fresh worker processes. Forking a process that already runs threads (DuckDB, an app, a test run)
+        # can kill the workers (BrokenProcessPool), seen with Python 3.12.
+        with cf.ProcessPoolExecutor(max_workers=max(1, a.threads), mp_context=mp.get_context("spawn")) as ex:
+            for i, (sid, base, res, err) in enumerate(ex.map(_one, jobs), 1):
+                if err:
+                    errors[sid] = err
+                    print("[export] %s: FAILED %s" % (sid, err), file=sys.stderr)
+                    continue
+                for k in TABLE_ORDER:
+                    spool.add(k, res[k])
+                omics[sid] = res["_omics"]
+                print("[export] %d/%d %s: %s" % (i, len(jobs), sid, ", ".join(
+                    "%s %d" % (k, len(res[k])) for k in TABLE_ORDER)), file=sys.stderr)
+                for n in res.get("_notes", []):
+                    print("[export]   %s: %s" % (sid, n), file=sys.stderr)
+                del res
+        written = {}
+        for k in TABLE_ORDER:
+            written[k] = spool.finish(k)
+    finally:
+        spool.close()
 
     sheet["imp_dir"] = store_paths(sheet["imp_dir"], a.paths, root)
     sheet["has_mg"] = sheet["sample_id"].map(lambda s: "mg" in omics.get(s, []))
     sheet["has_mt"] = sheet["sample_id"].map(lambda s: "mt" in omics.get(s, []))
     first = ["sample_id", "imp_dir", "has_mg", "has_mt"]
     sheet = sheet[first + [c for c in sheet.columns if c not in first]]
-    written = {"samples": (sheet, write_table(sheet, a.out, "samples", a.format))}
-    from .model import TABLES
-    for k in TABLE_ORDER:
-        df = pd.concat(parts[k], ignore_index=True) if parts[k] else pd.DataFrame(columns=TABLES[k]["columns"])
-        written[k] = (df, write_table(df, a.out, k, a.format))
+    written = {"samples": (len(sheet), write_table(sheet, a.out, "samples", a.format)), **written}
     m = write_manifest(a.out, written, a.study, {"pipeline": "IMP3", "function_dbs": list(dbs),
                                                      "kraken_db": a.kraken_db or "IMP3 output",
                                                      "contig_taxonomy": a.contig_taxonomy,
