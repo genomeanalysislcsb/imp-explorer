@@ -2,6 +2,8 @@
 
 ## unreleased
 
+- `cohort`: default layers include `contig.species.mt` (contig taxonomy at species level for the metatranscriptome;
+  only `contig.genus.mt` was in the defaults, while mg and the fractions had genus and species).
 - **smORFs** (`imp3 smorf`): new table `smorfs`, one row per smORF and sample (`Analysis/smORF/<sample>.smorf_table.tsv`):
   protein id `<prefix>_<16 hex of the protein's MD5>` (the same protein has the same id in every sample, as in the
   study's protein database; `--protein-prefix`, e.g. EXPO), MAG (`bin_id`), start / RBS status, metaproteomics status,

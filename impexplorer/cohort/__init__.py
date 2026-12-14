@@ -176,7 +176,7 @@ def run_design(a):
         a.layers += ",metab"                  # metabolomics of the release (imp-explorer metabolomics): every assay
     fdbs = read_manifest(a.data).get("sources", {}).get("function_dbs") or []
     if default and read_manifest(a.data).get("sources", {}).get("contig_taxonomy"):
-        a.layers += ",contig.genus.mg,contig.genus.mt,contig.species.mg"     # contig taxonomy (export --contig-taxonomy)
+        a.layers += ",contig.genus.mg,contig.genus.mt,contig.species.mg,contig.species.mt"  # contig taxonomy (export)
     if default:                               # Pfam / COG of mg and mt, when exported (--function-dbs)
         a.layers += "".join(",%s.mg,%s.mt" % (d, d) for d in ("pfam", "cog") if d in fdbs)
     fr = read_manifest(a.data).get("fractions", {})
