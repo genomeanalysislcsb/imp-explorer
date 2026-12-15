@@ -12,6 +12,8 @@ Per sample folder (named like the release's sample ids, translated with --id-map
       with --remap-only / without an IMP3 run (e.g. the single-end extracellular mt)
   remapping/annotation/<omic>.mantis.<db>.counts.tsv        -> omics <omic>_<suffix>_remap: the fraction's reads
       counted on the annotation of the main (e.g. intracellular) assembly (featureCounts tables, as IMP3 writes them)
+  remapping/Stats/<omic>/<omic>.bin_abundance.tsv           -> bin_abundance of <omic>_<suffix>_remap: the fraction's
+      reads per MAG of the main run (bin ids of the main release)
 
 Rows of these omics already in the release are replaced, so the command can be run again. The samples table gets
 has_<omic>_<suffix> columns; manifest['fractions'] records what was added. Afterwards run 'imp-explorer qc' (the new
@@ -28,6 +30,7 @@ import sys
 import pandas as pd
 
 from .export import derive_ids, read_id_map
+from .model import TABLES
 from .readers import imp3
 from .release import read_manifest, read_table, write_table
 from .stream import Spool, iter_table
@@ -129,6 +132,27 @@ def remap_mapping(base, sample, suffix):
     return pd.DataFrame(rows, columns=["sample_id", "omic", "metric", "value"])
 
 
+def remap_bin_abundance(base, sample, suffix):
+    """the fraction's reads per MAG of the main run (IMP3 remap: remapping/Stats/<omic>/<omic>.bin_abundance.tsv; MAGs of
+    remap: bins, e.g. the intracellular run) -> bin_abundance rows of omic <omic>_<suffix>_remap with the main run's
+    bin ids (<sample>:<bin>); reads = alignments on the bin's contigs (samtools coverage), share_mapped and rpkm
+    relative to all mapped reads of the fraction (unbinned contigs included)"""
+    rows = []
+    for o in imp3.OMICS:
+        t = imp3.table(imp3.find(base, "remapping/Stats/%s/%s.bin_abundance.tsv" % (o, o)))
+        if t.empty or "bin" not in t.columns:
+            continue
+        for c in ("reads", "length", "mean_depth"):
+            t[c] = imp3.num(t[c]).fillna(0)
+        mapped = float(t["reads"].sum())
+        t = t[t["bin"].astype(str) != "unbinned"]
+        for b, r, ln, dp in zip(t["bin"].astype(str), t["reads"], t["length"], t["mean_depth"]):
+            rows.append((sample, "%s:%s" % (sample, b), "%s_%s_remap" % (o, suffix), r, ln, dp,
+                         r / mapped if mapped else float("nan"),
+                         r / (ln / 1e3) / (mapped / 1e6) if mapped and ln else float("nan")))
+    return pd.DataFrame(rows, columns=TABLES["bin_abundance"]["columns"])
+
+
 def _one(args):
     sid, base, dbs, suffix, remap_only, kdb, ctax, sprefix, skeep = args
     try:
@@ -149,6 +173,11 @@ def _one(args):
         if len(rm):
             out["qc"] = pd.concat([out["qc"], rm], ignore_index=True) if len(out["qc"]) else rm
             omics += sorted(set(rm["omic"]))
+        rb = remap_bin_abundance(base, sid, suffix)
+        if len(rb):
+            out["bin_abundance"] = pd.concat([out["bin_abundance"], rb], ignore_index=True) \
+                if len(out["bin_abundance"]) else rb
+            omics += sorted(set(rb["omic"]))
         rf = remap_functions(base, sid, dbs, suffix)
         if len(rf):
             out["functions"] = pd.concat([out["functions"], rf], ignore_index=True) if len(out["functions"]) else rf

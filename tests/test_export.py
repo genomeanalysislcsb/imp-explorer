@@ -1993,3 +1993,36 @@ def test_spool(tmp_path):
         assert sorted(t["feature"].astype(str)) == ["7", "K1", "K2", "K3"]
         assert abs(pd.to_numeric(t["reads"]).sum() - 5.5) < 1e-9
         assert sum(len(x) for x in iter_table(str(out), "functions", batch_rows=3)) == 4
+
+
+def test_fraction_remap_bin_abundance(tmp_path):
+    """imp-explorer fraction: remapping/Stats/<omic>/<omic>.bin_abundance.tsv -> bin_abundance of <omic>_ext_remap
+    with the main run's bin ids, and the cohort layer mag.genus.<omic>_ext_remap"""
+    import gzip
+    from impexplorer import fraction
+    root = make_fixture.main(str(tmp_path), n=6)
+    rel = tmp_path / "release"
+    export.main(["--imp-root", root, "--metadata", str(tmp_path / "metadata.tsv"), "--out", str(rel), "--threads", "1",
+                 "--format", "tsv"])
+    bins = read_table(str(rel), "bins")
+    ext = tmp_path / "imp_ext_mt"
+    for sid in sorted(bins["sample_id"].astype(str).unique())[:3]:
+        own = sorted(bins.loc[bins["sample_id"].astype(str) == sid, "bin"].astype(str))[:2]
+        d = ext / sid / "remapping" / "Stats" / "mt"
+        d.mkdir(parents=True)
+        with gzip.open(str(d / "mt.bin_abundance.tsv.gz"), "wt") as fh:
+            fh.write("bin\tcontigs\tlength\treads\tshare_mapped\tmean_depth\n%s\t3\t10000\t600\t0.6\t5.5\n"
+                     "unbinned\t9\t5000\t300\t0.3\t1.0\n%s\t1\t2000\t100\t0.1\t2.0\n" % (own[0], own[1]))
+    assert fraction.main(["--data", str(rel), "--imp-root", str(ext), "--remap-only", "--threads", "1",
+                          "--format", "tsv"]) == 0
+    ab = read_table(str(rel), "bin_abundance")
+    r = ab[ab["omic"] == "mt_ext_remap"]
+    assert len(r) == 6 and r["sample_id"].nunique() == 3, r
+    assert set(r["bin_id"]) <= set(bins["bin_id"]), "remap bins must be the main run's bins"
+    one = r.iloc[0]
+    assert abs(r["share_mapped"].groupby(r["sample_id"]).sum() - 0.7).max() < 1e-9
+    big = r[r["reads"] == 600].iloc[0]
+    assert abs(big["rpkm"] - 600 / 10 / (1000 / 1e6)) < 1e-6 and big["length_bp"] == 10000, big
+    m = read_manifest(str(rel))["fractions"]["mt_ext_remap"]
+    assert "bin_abundance" in m["tables"], m
+    assert len(ab[ab["omic"] == "mg"]) > 0, "main bin abundance kept"

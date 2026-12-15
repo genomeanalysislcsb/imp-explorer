@@ -182,9 +182,11 @@ def run_design(a):
     fr = read_manifest(a.data).get("fractions", {})
     if default and fr:                        # fractions added with 'imp-explorer fraction'
         for o in fr:
-            if o.endswith("_remap"):          # reads on the main assembly: functions only
+            if o.endswith("_remap"):          # reads on the main assembly: functions, MAGs of the main run
                 a.layers += "".join(",%s.%s" % (d, o) for d in ("kegg_module", "kegg_pathway", "cazy", "kegg_ko") +
                                     tuple(x for x in ("pfam", "cog") if x in fdbs))
+                if "bin_abundance" in (fr[o].get("tables") or ()):
+                    a.layers += ",mag.genus.%s" % o
             else:
                 tb = fr[o].get("tables") or ("taxonomy", "bin_abundance", "functions")
                 a.layers += "".join(",%s.%s" % (k, o) for k in
