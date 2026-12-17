@@ -60,6 +60,9 @@ ranks `domain` … `species`, `classification` (full GTDB string), `closest_geno
 | `share_mapped` | reads / all reads of the omic on the assembly |
 | `rpkm` | reads per kb of bin per million mapped reads |
 
+For the remapped omics of a fraction (`<omic>_<suffix>_remap`, [Fractions](fractions.md)) the rows are the MAGs of
+the main run (`bin_id` `<sample>:<bin>`), with the fraction's reads on them.
+
 ## functions
 
 `sample_id`, `omic`, `db`, `feature`, `reads` (featureCounts with `-M --fraction`, paired + single reads). The app

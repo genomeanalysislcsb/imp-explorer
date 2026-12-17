@@ -10,6 +10,7 @@ prefix of integrated runs; single-omic runs (`mg` or `mt` assembly) are detected
 | bins | `Stats/all_bin_stats.tsv` (space-padded cells are fine) or `Stats/mgmt/mgmt.bins.tsv` |
 | bin_abundance | `Binning/MetaWrap/bins.contigs` (contig → bin) · `Stats/{omic}/mgmt.assembly.contig_read_count.txt` (hts-nim-tools count-reads: contig, start, end, reads) · `Stats/{omic}/mgmt.assembly.contig_depth.txt` |
 | functions | `Analysis/annotation/{omic}.mantis.{db}.counts.tsv` (featureCounts; the paired and single BAM columns are summed) |
+| fraction, remapped reads (`imp-explorer fraction`) | `remapping/annotation/{omic}.mantis.{db}.counts.tsv` (functions) · `remapping/Stats/{omic}/{omic}.bin_abundance.tsv` (bin_abundance: bin, contigs, length, reads, share_mapped, mean_depth; `unbinned`) · `remapping/Stats/{omic}/{omic}.flagstat.txt` (qc) |
 
 Not exported (yet): per-gene counts, mosdepth coverage, SNPs, Bakta annotation, single-binner results, the
 Kraken2 contig classification. They are large or per-gene and better queried from the IMP3 folders directly.

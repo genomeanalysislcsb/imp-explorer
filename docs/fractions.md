@@ -20,13 +20,17 @@ The folders below `--imp-root` are named like the release's sample ids (or trans
 |---|---|---|
 | an IMP3 run of the fraction (`Stats/`, `Analysis/`, `Binning/`) | `mg_ext` (and `mt_ext`) | qc, taxonomy (Kraken2 / Bracken, mOTUs), bins (ids `<sample>:ext:<bin>`), bin_abundance, functions |
 | `remapping/annotation/<omic>.mantis.<db>.counts.tsv` (featureCounts on the main assembly's annotation) | `mg_ext_remap`, `mt_ext_remap` | functions |
+| `remapping/Stats/<omic>/<omic>.bin_abundance.tsv` (IMP3 remap: reads per MAG of the main run) | `mg_ext_remap`, `mt_ext_remap` | bin_abundance (bin ids of the main run, `<sample>:<bin>`) |
 
 - Rows of these omics already in the release are replaced, so the command can be run again.
 - The samples table gets `has_mg_ext`, `has_mt_ext_remap`, ... (not used as metadata); the manifest records the
   fractions under `fractions` with their labels (*extracellular metagenome*, *extracellular metatranscriptome (reads
   on the main assembly)*), which the app and the cohort report use.
 - Cohort layers: `kraken.genus.mg_ext`, `kraken.species.mg_ext`, `mag.genus.mg_ext` and the function layers for an
-  IMP3 run; function layers only for remapped reads (`kegg_ko.mt_ext_remap`, `pfam.mt_ext_remap`, ...).
+  IMP3 run; for remapped reads the function layers (`kegg_ko.mt_ext_remap`, `pfam.mt_ext_remap`, ...) and, when the
+  remap has MAGs, `mag.genus.mg_ext_remap` / `mag.genus.mt_ext_remap`: which MAGs of the main run the fraction's
+  reads fall on (e.g. intracellular MAGs found in the extracellular DNA). `share_mapped` and `rpkm` are relative to
+  all of the fraction's reads mapped to the main assembly (`unbinned` included in the total, not as a bin).
 - A fraction that is not usable (e.g. degraded RNA) stays in the release and can be flagged for every sample in the
   [QC flags file](sample-qc.md) (`layer` = `mt_ext_remap`), so it is shown but left out with the QC switch.
 

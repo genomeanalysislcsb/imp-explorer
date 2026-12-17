@@ -6,6 +6,8 @@
   `remapping/Stats/<omic>/<omic>.bin_abundance.tsv`) as `bin_abundance` of `<omic>_<suffix>_remap`, with the main
   run's bin ids (e.g. which intracellular MAGs are found in the extracellular DNA / RNA); `cohort` adds the layer
   `mag.genus.<omic>_<suffix>_remap` when present.
+  Documented in docs/fractions.md, data-model.md and imp3-files.md (tested on Expobiome: mg_ext_remap and
+  mt_ext_remap with the 282 MAGs of BHC01, BHC02, KPC27).
 - `export` and `fraction` write each sample's tables to disk as soon as they are read (new module `stream.py`)
   and assemble every table at the end piece by piece, instead of keeping all samples in memory (COVALUX P9). Memory
   of the main process is then about one sample (Expobiome v0.5 with smORFs and contig taxonomy: killed with ~14 GB
